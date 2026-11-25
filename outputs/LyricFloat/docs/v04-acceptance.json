@@ -1,0 +1,87 @@
+{
+  "smartColor": {
+    "updatedAt": "2026-10-04T10:46:30Z",
+    "track": "It's Not Raining Out",
+    "lyricColor": "automatic",
+    "effectiveLyricColor": [
+      0.5564608341281316,
+      0.6748182963254615,
+      0.7641287642360741
+    ],
+    "floatingVisible": false,
+    "islandVisible": true,
+    "islandMode": "compact",
+    "islandFrame": "{{617, 894}, {235, 62}}",
+    "externalFullScreen": false,
+    "compactLyricsHidden": false,
+    "windowOpacity": 0.75
+  },
+  "both": {
+    "updatedAt": "2026-10-04T10:47:24Z",
+    "track": "Rain",
+    "lyricColor": "automatic",
+    "effectiveLyricColor": [
+      0.7209989246273788,
+      0.6642654965054177,
+      0.5918452014432067
+    ],
+    "floatingVisible": true,
+    "islandVisible": true,
+    "islandMode": "compact",
+    "islandFrame": "{{617, 894}, {235, 62}}",
+    "externalFullScreen": false,
+    "compactLyricsHidden": false,
+    "windowOpacity": 0.75
+  },
+  "floatingOnly": {
+    "updatedAt": "2026-10-04T10:48:38Z",
+    "track": "Rain",
+    "lyricColor": "automatic",
+    "effectiveLyricColor": [
+      0.7209989246273788,
+      0.6642654965054177,
+      0.5918452014432067
+    ],
+    "floatingVisible": true,
+    "islandVisible": false,
+    "islandMode": "compact",
+    "islandFrame": "{{617, 894}, {235, 62}}",
+    "externalFullScreen": false,
+    "compactLyricsHidden": false,
+    "windowOpacity": 0.75
+  },
+  "fullScreen": {
+    "updatedAt": "2026-10-04T10:50:51Z",
+    "track": "Tears In the Rain",
+    "lyricColor": "automatic",
+    "effectiveLyricColor": [
+      0.6117880550557104,
+      0.6861544792011784,
+      0.6830706234072468
+    ],
+    "floatingVisible": true,
+    "islandVisible": true,
+    "islandMode": "compact",
+    "islandFrame": "{{617, 924}, {235, 32}}",
+    "externalFullScreen": true,
+    "compactLyricsHidden": true,
+    "windowOpacity": 0.75
+  },
+  "restored": {
+    "updatedAt": "2026-10-04T10:52:09Z",
+    "track": "Tears In the Rain",
+    "lyricColor": "automatic",
+    "effectiveLyricColor": [
+      0.6117880550557104,
+      0.6861544792011784,
+      0.6830706234072468
+    ],
+    "floatingVisible": false,
+    "islandVisible": true,
+    "islandMode": "compact",
+    "islandFrame": "{{617, 894}, {235, 62}}",
+    "externalFullScreen": false,
+    "compactLyricsHidden": false,
+    "windowOpacity": 0.75
+  }
+}

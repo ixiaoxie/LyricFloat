@@ -1,0 +1,101 @@
+{
+  "acceptedLocalDate": "2026-10-04",
+  "pause": [
+    {
+      "artist": "Toto",
+      "lineCount": 19,
+      "lineIndex": 4,
+      "locked": false,
+      "mode": "music",
+      "playing": false,
+      "position": 30.99799919128418,
+      "source": "网易云 · 21816510",
+      "stale": false,
+      "status": "",
+      "track": "Make Believe",
+      "updatedAt": "2026-10-03T17:44:40Z",
+      "windowVisible": true
+    },
+    {
+      "artist": "Toto",
+      "lineCount": 19,
+      "lineIndex": 4,
+      "locked": false,
+      "mode": "music",
+      "playing": false,
+      "position": 30.99799919128418,
+      "source": "网易云 · 21816510",
+      "stale": false,
+      "status": "",
+      "track": "Make Believe",
+      "updatedAt": "2026-10-03T17:44:42Z",
+      "windowVisible": true
+    }
+  ],
+  "seek": [
+    {
+      "artist": "Toto",
+      "lineCount": 19,
+      "lineIndex": 17,
+      "locked": false,
+      "mode": "music",
+      "playing": true,
+      "position": 153.38229369174223,
+      "source": "网易云 · 21816510",
+      "stale": false,
+      "status": "",
+      "track": "Make Believe",
+      "updatedAt": "2026-10-03T17:49:31Z",
+      "windowVisible": true
+    },
+    {
+      "artist": "Toto",
+      "lineCount": 19,
+      "lineIndex": 4,
+      "locked": false,
+      "mode": "music",
+      "playing": true,
+      "position": 32.361799596226774,
+      "source": "网易云 · 21816510",
+      "stale": false,
+      "status": "",
+      "track": "Make Believe",
+      "updatedAt": "2026-10-03T17:49:57Z",
+      "windowVisible": true
+    }
+  ],
+  "chinesePlayback": [
+    {
+      "artist": "王菲",
+      "lineCount": 47,
+      "lineIndex": 3,
+      "locked": false,
+      "mode": "music",
+      "playing": true,
+      "position": 15.119171267622733,
+      "source": "网易云 · 299936",
+      "stale": false,
+      "status": "",
+      "track": "红豆",
+      "updatedAt": "2026-10-03T17:53:08Z",
+      "windowVisible": true
+    },
+    {
+      "artist": "王菲",
+      "lineCount": 47,
+      "lineIndex": 20,
+      "locked": false,
+      "mode": "music",
+      "playing": true,
+      "position": 99.7059025556664,
+      "source": "网易云 · 299936",
+      "stale": false,
+      "status": "",
+      "track": "红豆",
+      "updatedAt": "2026-10-03T17:54:32Z",
+      "windowVisible": true
+    }
+  ],
+  "installedExecutableSHA256": "e3606d11daad2ea3123d790faf34262327cf9ec15603d9a70b0d01b64e6408b5",
+  "visualCheck": "Native app screenshots show actual English and Chinese current and next lines; no demo mode."
+}
