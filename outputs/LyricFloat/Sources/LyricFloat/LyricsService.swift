@@ -16,12 +16,14 @@ struct LyricCandidate: Identifiable, Hashable, Sendable {
     var duration: Double
     var provider: String
     var hasSyncedLyrics: Bool?
+    var kugouAccessKey: String? = nil
 }
 
 enum LyricProvider: String, CaseIterable {
     case netease = "网易云"
     case lrclib = "LRCLIB"
     case qqMusic = "QQ 音乐"
+    case kugou = "酷狗音乐"
 }
 
 enum LyricsError: LocalizedError {
@@ -41,13 +43,13 @@ actor LyricsService {
     private var blockedUntil: [String: Date] = [:]
     private var discoveredLyrics: [String: LyricsResult] = [:]
 
-    init() {
+    init(cache: URL? = nil, session: URLSession? = nil) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        cache = base.appendingPathComponent("LyricFloat/Lyrics", isDirectory: true)
+        self.cache = cache ?? base.appendingPathComponent("LyricFloat/Lyrics", isDirectory: true)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 7
         config.timeoutIntervalForResource = 10
-        session = URLSession(configuration: config)
+        self.session = session ?? URLSession(configuration: config)
     }
     func file(for track: MusicTrack) -> URL {
         let key = SHA256.hash(data: Data(track.key.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -88,7 +90,11 @@ actor LyricsService {
         }
         var shouldRetry = discovery.incomplete
         let safe = discovery.candidates.filter { $0.hasSyncedLyrics != false && matchScore($0, track: track) != nil }
-        for candidate in safe.prefix(6) {
+        var shortlist = Array(safe.prefix(6))
+        // Try an additional source if the highest-ranked matches all come from other catalogs.
+        var triedProviders = Set(shortlist.map(\.provider))
+        shortlist += safe.dropFirst(6).filter { triedProviders.insert($0.provider).inserted }
+        for candidate in shortlist {
             try Task.checkCancellation()
             do {
                 let result = try await fetch(candidate)
@@ -151,17 +157,21 @@ actor LyricsService {
     private func discoverCandidates(for track: MusicTrack, query: String) async throws -> (candidates: [LyricCandidate], incomplete: Bool) {
         let custom = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
         let queries = custom.isEmpty ? LyricSearch.queries(title: track.title, artist: track.artist) : [custom]
+        let kugouQueries = custom.isEmpty ? LyricSearch.queries(title: track.title, artist: track.artist, artistFirst: true) : [custom]
+        let duration = custom.isEmpty ? track.duration : 0
         var found: [String: LyricCandidate] = [:]
         var successfulSource = false
         var incomplete = false
         var unreachableSources = Set<LyricProvider>()
-        for term in queries.prefix(3) {
+        for index in 0..<max(queries.count, kugouQueries.count) {
             try Task.checkCancellation()
             let providers = LyricProvider.allCases.filter { !unreachableSources.contains($0) }
             if providers.isEmpty { break }
             let outcomes = await withTaskGroup(of: (LyricProvider, Result<[LyricCandidate], Error>).self) { group in
                 for provider in providers {
-                    group.addTask { await self.searchOutcome(provider: provider, query: term) }
+                    let terms = provider == .kugou ? kugouQueries : queries
+                    guard terms.indices.contains(index) else { continue }
+                    group.addTask { await self.searchOutcome(provider: provider, query: terms[index], duration: duration) }
                 }
                 return await group.reduce(into: []) { $0.append($1) }
             }
@@ -232,6 +242,13 @@ actor LyricsService {
             if let response, response.code != 0 { throw LyricsError.temporarilyUnavailable }
             text = response?.lyric
             source = "\(LyricProvider.qqMusic.rawValue) · \(id)"
+        case "kugou":
+            try validateNumericID(id)
+            guard let key = candidate.kugouAccessKey, !key.isEmpty, key.utf8.count <= 256 else {
+                throw LyricsError.unavailable("歌词候选标识无效，请重新搜索。")
+            }
+            text = try await fetchKugou(id: id, accessKey: key)
+            source = "\(LyricProvider.kugou.rawValue) · \(id)"
         default: throw LyricsError.unavailable("未知歌词来源，请重新搜索。")
         }
         try Task.checkCancellation()
@@ -247,13 +264,14 @@ actor LyricsService {
             throw LyricsError.unavailable("歌词候选标识无效，请重新搜索。")
         }
     }
-    private func searchOutcome(provider: LyricProvider, query: String) async -> (LyricProvider, Result<[LyricCandidate], Error>) {
+    private func searchOutcome(provider: LyricProvider, query: String, duration: Double) async -> (LyricProvider, Result<[LyricCandidate], Error>) {
         do {
             let entries: [LyricCandidate]
             switch provider {
             case .netease: entries = try await searchNetEase(query)
             case .lrclib: entries = try await searchLRCLIB(query)
             case .qqMusic: entries = try await searchQQMusic(query)
+            case .kugou: entries = try await searchKugou(query, duration: duration)
             }
             return (provider, .success(entries))
         } catch { return (provider, .failure(error)) }
@@ -364,6 +382,55 @@ actor LyricsService {
                   album: $0.album?.name ?? "", duration: $0.interval, provider: LyricProvider.qqMusic.rawValue, hasSyncedLyrics: nil)
         }
     }
+
+    private func searchKugou(_ query: String, duration: Double) async throws -> [LyricCandidate] {
+        struct Entry: Decodable {
+            let id: String?
+            let accesskey: String?
+            let song: String?
+            let singer: String?
+            let duration: Double?
+        }
+        struct Response: Decodable {
+            let status: Int
+            let candidates: [Entry]?
+        }
+        let milliseconds = (0...86_400).contains(duration) ? Int((duration * 1000).rounded()) : 0
+        let data = try await json("https://lyrics.kugou.com/search", query: [
+            .init(name: "ver", value: "1"), .init(name: "client", value: "pc"), .init(name: "man", value: "yes"),
+            .init(name: "keyword", value: query), .init(name: "duration", value: String(milliseconds)), .init(name: "hash", value: "")
+        ])
+        guard let response = try JSONDecoder().decode(Response?.self, from: data) else { return [] }
+        guard response.status == 200 else { throw LyricsError.temporarilyUnavailable }
+        return (response.candidates ?? []).prefix(30).compactMap { entry in
+            guard let id = entry.id, let number = Int64(id), number > 0,
+                  let key = entry.accesskey, !key.isEmpty, key.utf8.count <= 256,
+                  let title = entry.song, !title.isEmpty else { return nil }
+            return .init(id: "kugou:\(id)", title: title, artist: entry.singer ?? "", album: "",
+                         duration: (entry.duration ?? 0) / 1000, provider: LyricProvider.kugou.rawValue,
+                         hasSyncedLyrics: nil, kugouAccessKey: key)
+        }
+    }
+
+    private func fetchKugou(id: String, accessKey: String) async throws -> String? {
+        struct Response: Decodable {
+            let status: Int
+            let content: String?
+        }
+        let data = try await json("https://lyrics.kugou.com/download", query: [
+            .init(name: "ver", value: "1"), .init(name: "client", value: "pc"), .init(name: "id", value: id),
+            .init(name: "accesskey", value: accessKey), .init(name: "fmt", value: "lrc"), .init(name: "charset", value: "utf8")
+        ])
+        guard let response = try JSONDecoder().decode(Response?.self, from: data) else { return nil }
+        if response.status == 404 { return nil }
+        guard response.status == 200 else { throw LyricsError.temporarilyUnavailable }
+        guard let content = response.content else { return nil }
+        guard let decoded = Data(base64Encoded: content), let text = String(data: decoded, encoding: .utf8) else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
+    }
+
     private struct LRCEntry: Decodable {
         var id: Int64
         var trackName: String?

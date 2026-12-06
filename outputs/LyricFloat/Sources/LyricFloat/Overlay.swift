@@ -72,6 +72,7 @@ final class OverlayView: NSView {
     } }
     var allowsDragging = true
     var onMenu: (() -> NSMenu)?
+    var onContextMenu: (() -> NSMenu)?
     var onInteraction: ((Bool) -> Void)?
     var onActivate: (() -> Void)?
     var onInteractionEnd: (() -> Void)?
@@ -312,7 +313,7 @@ final class OverlayView: NSView {
     override func rightMouseDown(with event: NSEvent) {
         guard !floatingLocked else { return }
         setInteraction(true)
-        if let menu = onMenu?() { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+        if let menu = (onContextMenu ?? onMenu)?() { NSMenu.popUpContextMenu(menu, with: event, for: self) }
         setInteraction(false)
     }
     override func draw(_ dirtyRect: NSRect) {

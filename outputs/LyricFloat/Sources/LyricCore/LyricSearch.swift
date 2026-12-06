@@ -18,12 +18,17 @@ public enum LyricSearch {
         return result.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public static func queries(title: String, artist: String) -> [String] {
+    public static func queries(title: String, artist: String, artistFirst: Bool = false) -> [String] {
         let raw = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return [] }
         let cleaned = titleForSearch(raw)
+        func term(_ title: String, _ artist: String) -> String {
+            let name = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return title }
+            return artistFirst ? "\(name) - \(title)" : "\(title) \(name)"
+        }
         var seen = Set<String>()
-        return ["\(raw) \(artist)", "\(cleaned) \(removingEnglishAlias(from: artist))", cleaned].compactMap {
+        return [term(raw, artist), term(cleaned, artistForSearch(artist)), cleaned].compactMap {
             let value = String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
             return !value.isEmpty && seen.insert(value).inserted ? value : nil
         }
@@ -35,12 +40,12 @@ public enum LyricSearch {
         guard !expected.isEmpty, expected == actual,
               duration.isFinite, candidateDuration.isFinite, duration > 0, candidateDuration > 0,
               abs(duration - candidateDuration) <= 6 else { return nil }
-        let a = normalized(removingEnglishAlias(from: artist))
-        let b = normalized(removingEnglishAlias(from: candidateArtist))
+        let a = normalized(artistForSearch(artist))
+        let b = normalized(artistForSearch(candidateArtist))
         guard !a.isEmpty, !b.isEmpty else { return nil }
         let separators = CharacterSet(charactersIn: "&,、;/")
-        let first = artist.components(separatedBy: separators).map(normalized).filter { !$0.isEmpty }
-        let second = candidateArtist.components(separatedBy: separators).map(normalized).filter { !$0.isEmpty }
+        let first = artist.components(separatedBy: separators).map { normalized(artistForSearch($0)) }.filter { !$0.isEmpty }
+        let second = candidateArtist.components(separatedBy: separators).map { normalized(artistForSearch($0)) }.filter { !$0.isEmpty }
         guard a == b || !Set(first).isDisjoint(with: second) else { return nil }
         return 100 - abs(duration - candidateDuration) * 3 + (a == b ? 5 : 0)
     }
@@ -49,6 +54,14 @@ public enum LyricSearch {
         let simplified = text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
         return simplified.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+    }
+
+    private static func artistForSearch(_ artist: String) -> String {
+        let name = removingEnglishAlias(from: artist)
+        switch normalized(name) {
+        case "jolin蔡依林", "jolintsai蔡依林", "jolintsai": return "蔡依林"
+        default: return name
+        }
     }
 
     private static func removingEnglishAlias(from text: String) -> String {

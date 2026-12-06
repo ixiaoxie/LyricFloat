@@ -99,6 +99,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         windows = WindowCoordinator(panel:panel,view:view,defaults:defaults)
         let island = windows.islandView
         island.onMenu = view.onMenu; island.onCommand = view.onCommand; island.onSettings = view.onSettings
+        island.onContextMenu = { [weak self] in self?.makeMenu(includeFloatingControls: false) ?? NSMenu() }
         island.onFavorite = view.onFavorite; island.onSearch = view.onSearch
         island.onOpenMusicLyrics = view.onOpenMusicLyrics
         island.onSeekPreview = view.onSeekPreview; island.onScrubState = view.onScrubState; island.onSeek = view.onSeek
@@ -409,7 +410,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.setFrameOrigin(NSPoint(x:screen.visibleFrame.midX-panel.frame.width/2,y:screen.visibleFrame.minY+68))
         if save { defaults.set(NSStringFromPoint(panel.frame.origin),forKey:"windowOrigin") }
     }
-    func makeMenu() -> NSMenu {
+    func makeMenu(includeFloatingControls: Bool = true) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         func item(_ title: String, _ action: Selector, _ key: String = "", checked: Bool = false, in targetMenu: NSMenu) {
@@ -420,16 +421,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         item("显示悬浮歌词", #selector(toggleVisible), "h", checked: windows.floatingEnabled, in: menu)
         item("显示刘海歌词", #selector(toggleDock), checked: windows.islandEnabled, in: menu)
-        item(locked ? "解锁悬浮歌词" : "锁定悬浮歌词", #selector(toggleLock), "l", in: menu)
-
-        let timing = NSMenu(title: "调整歌词时间")
-        item("提前 0.5 秒", #selector(earlier), in: timing)
-        item("延后 0.5 秒", #selector(later), in: timing)
-        item("恢复原始时间", #selector(resetOffset), in: timing)
-        let timingItem = NSMenuItem(title: timing.title, action: nil, keyEquivalent: "")
-        timingItem.submenu = timing
-        timingItem.isEnabled = track != nil
-        menu.addItem(timingItem)
+        if includeFloatingControls {
+            item(locked ? "解锁悬浮歌词" : "锁定悬浮歌词", #selector(toggleLock), "l", in: menu)
+            let timing = NSMenu(title: "调整歌词时间")
+            item("提前 0.5 秒", #selector(earlier), in: timing)
+            item("延后 0.5 秒", #selector(later), in: timing)
+            item("恢复原始时间", #selector(resetOffset), in: timing)
+            let timingItem = NSMenuItem(title: timing.title, action: nil, keyEquivalent: "")
+            timingItem.submenu = timing
+            timingItem.isEnabled = track != nil
+            menu.addItem(timingItem)
+        }
 
         item("设置…", #selector(showAppearance), ",", in: menu)
         menu.addItem(.separator())

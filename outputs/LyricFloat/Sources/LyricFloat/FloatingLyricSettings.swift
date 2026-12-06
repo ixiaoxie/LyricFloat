@@ -17,48 +17,64 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
     override init() {
         super.init()
         let content = NSViewController()
-        content.view = NSView(frame: NSRect(x: 0, y: 0, width: 306, height: 164))
+        content.view = NSView(frame: NSRect(x: 0, y: 0, width: 324, height: 164))
         popover.contentViewController = content
         popover.contentSize = content.view.frame.size
         popover.behavior = .transient
         popover.delegate = self
 
-        func add(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat = 23) {
-            view.frame = NSRect(x: x, y: y, width: width, height: height)
+        let padding: CGFloat = 16
+        let labelWidth: CGFloat = 104
+        let controlX = padding + labelWidth + 8
+        let controlWidth = content.view.bounds.width - controlX - padding
+        let fontRowY: CGFloat = 136
+        let colorRowY: CGFloat = 104
+        let opacityRowY: CGFloat = 72
+        let timingRowY: CGFloat = 40
+
+        func add(_ view: NSView, x: CGFloat, centerY: CGFloat, width: CGFloat, height: CGFloat) {
+            view.frame = NSRect(x: x, y: centerY - height / 2, width: width, height: height)
             content.view.addSubview(view)
         }
-        func label(_ title: String, y: CGFloat) {
-            add(NSTextField(labelWithString: title), 16, y, 110)
+        func addLabel(_ label: NSTextField, centerY: CGFloat) {
+            add(label, x: padding, centerY: centerY, width: labelWidth, height: label.fittingSize.height)
         }
 
-        label("歌词字号", y: 123)
-        add(fontValue, 132, 123, 57)
+        addLabel(NSTextField(labelWithString: "歌词字号"), centerY: fontRowY)
+        let fontValueWidth: CGFloat = 42
+        add(fontValue, x: controlX, centerY: fontRowY, width: fontValueWidth, height: fontValue.fittingSize.height)
         fontSize.minValue = Double(FloatingLyricAppearance.fontRange.lowerBound)
         fontSize.maxValue = Double(FloatingLyricAppearance.fontRange.upperBound)
         fontSize.increment = 1
         fontSize.valueWraps = false
         fontSize.setAccessibilityLabel("歌词字号，每次调整 1 点")
         fontSize.toolTip = "每次调整 1 pt"
-        add(fontSize, 191, 122, 19, 25)
+        add(fontSize, x: controlX + fontValueWidth + 6, centerY: fontRowY, width: 20, height: 25)
 
-        label("歌词颜色", y: 91)
+        addLabel(NSTextField(labelWithString: "歌词颜色"), centerY: colorRowY)
         LyricTint.configure(colors)
-        add(colors, 128, 88, 162, 27)
+        add(colors, x: controlX, centerY: colorRowY, width: controlWidth, height: 27)
 
-        label("文字不透明度", y: 59)
+        addLabel(NSTextField(labelWithString: "文字不透明度"), centerY: opacityRowY)
         opacity.minValue = FloatingLyricAppearance.minimumOpacity
         opacity.maxValue = 1
         opacity.isContinuous = true
         opacity.setAccessibilityLabel("文字不透明度")
-        add(opacity, 130, 60, 115)
         opacityValue.alignment = .right
-        add(opacityValue, 246, 59, 44)
+        let percentWidth: CGFloat = 40
+        let sliderWidth = controlWidth - percentWidth - 8
+        add(opacity, x: controlX, centerY: opacityRowY, width: sliderWidth, height: 23)
+        add(opacityValue, x: controlX + controlWidth - percentWidth, centerY: opacityRowY, width: percentWidth, height: opacityValue.fittingSize.height)
 
-        label("校时 · 0.5 秒/次", y: 29)
+        let timingLabel = NSTextField(labelWithString: "校时 · 0.5 秒/次")
         timingValue.font = .systemFont(ofSize: 10)
         timingValue.textColor = .secondaryLabelColor
-        add(timingValue, 16, 9, 112, 16)
+        let captionGap: CGFloat = 2
+        addLabel(timingLabel, centerY: timingRowY + (timingValue.fittingSize.height + captionGap) / 2)
+        addLabel(timingValue, centerY: timingRowY - (timingLabel.fittingSize.height + captionGap) / 2)
         let timingActions = [("提前", "歌词提前 0.5 秒"), ("延后", "歌词延后 0.5 秒"), ("恢复", "恢复原始时间")]
+        let buttonGap: CGFloat = 6
+        let buttonWidth = (controlWidth - 2 * buttonGap) / 3
         for (index, labels) in timingActions.enumerated() {
             let button = NSButton(title: labels.0, target: self, action: #selector(changeTiming(_:)))
             button.tag = index
@@ -66,7 +82,8 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
             button.toolTip = labels.1
             button.setAccessibilityLabel(labels.1)
             timingButtons.append(button)
-            add(button, 128 + CGFloat(index) * 54, 21, 54)
+            let x = controlX + CGFloat(index) * (buttonWidth + buttonGap)
+            add(button, x: x, centerY: timingRowY, width: buttonWidth, height: 23)
         }
 
         for control in [fontSize, colors, opacity] as [NSControl] {

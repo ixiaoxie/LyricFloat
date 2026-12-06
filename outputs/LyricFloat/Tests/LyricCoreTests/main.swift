@@ -166,6 +166,14 @@ XCTAssertEqual(LyricSearch.queries(title:"Yellow", artist:"Coldplay"), ["Yellow 
 XCTAssertEqual(LyricSearch.queries(title:"", artist:""), [])
 XCTAssertNotNil(LyricSearch.score(title:"小幸运 (电影《我的少女时代》主题曲)",artist:"田馥甄",duration:265,candidateTitle:"小幸运",candidateArtist:"田馥甄",candidateDuration:264))
 XCTAssertNotNil(LyricSearch.score(title:"紅豆",artist:"王菲",duration:255,candidateTitle:"红豆",candidateArtist:"王菲",candidateDuration:256))
+XCTAssertEqual(LyricSearch.queries(title:"说爱你", artist:"JOLIN 蔡依林"),
+               ["说爱你 JOLIN 蔡依林", "说爱你 蔡依林", "说爱你"])
+XCTAssertNotNil(LyricSearch.score(title:"说爱你",artist:"JOLIN 蔡依林",duration:226,
+                                 candidateTitle:"說愛你",candidateArtist:"蔡依林",candidateDuration:225.9))
+XCTAssertNil(LyricSearch.score(title:"说爱你",artist:"JOLIN 蔡依林",duration:226,
+                              candidateTitle:"說愛你 (Live)",candidateArtist:"蔡依林",candidateDuration:225.9))
+XCTAssertNil(LyricSearch.score(title:"说爱你",artist:"JOLIN 蔡依林",duration:226,
+                              candidateTitle:"說愛你",candidateArtist:"DJ 蔡依林",candidateDuration:225.9))
 XCTAssertEqual(LyricSearch.queries(title:"不想去遠方 (Do Not Want to Go the Distance)", artist:"盧廣仲 (Crowd Lu)"),
                ["不想去遠方 (Do Not Want to Go the Distance) 盧廣仲 (Crowd Lu)", "不想去遠方 盧廣仲", "不想去遠方"])
 XCTAssertNotNil(LyricSearch.score(title:"不想去遠方 (Do Not Want to Go the Distance)",artist:"盧廣仲 (Crowd Lu)",duration:251,
