@@ -246,5 +246,13 @@ do {
     _ = try FavoriteConfirmation.perform(action:{ throw FavoriteTestError.timeout },confirmed:{ throw FavoriteTestError.changedTrack },wait:{})
 } catch FavoriteTestError.changedTrack { stoppedForTrackChange = true } catch {}
 XCTAssertTrue(stoppedForTrackChange)
+// Music can report the new track before its artwork changes.
+let oldCover = Data([1])
+let newCover = Data([2])
+let lastArtwork = AlbumArtwork(album: "跨时代", data: oldCover)
+XCTAssertTrue(lastArtwork.isStale(oldCover, forAlbum: "思念病"))
+XCTAssertTrue(!lastArtwork.isStale(newCover, forAlbum: "思念病"))
+XCTAssertTrue(!lastArtwork.isStale(oldCover, forAlbum: "跨时代"))
+XCTAssertTrue(!lastArtwork.isStale(oldCover, forAlbum: ""))
 print("\(assertions) assertions, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

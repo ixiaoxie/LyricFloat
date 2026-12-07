@@ -26,6 +26,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var favorited:Bool?
     var favoritePending = false
     private var favoriteFailure: String?
+    private static let artworkRetryDelays: [TimeInterval] = [0.75, 1.5, 3, 3, 3]
+    private var lastArtwork: AlbumArtwork?
     var artworkTheme = NSColor.white
     var artworkToken = UUID()
     var artworkAttempts = 0
@@ -167,20 +169,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         favoriteFailure = nil
         nextLyricRetry = nil
         artworkTheme = .white; applyAppearance()
+        lastArtwork = nil
         artworkToken = UUID(); artworkPending = false
         seekPosition = nil; scrubTrackKey = nil
     }
     func loadArtworkIfNeeded() {
-        guard let track, view.artwork == nil, !artworkPending, artworkAttempts < 3,
+        guard let track, view.artwork == nil, !artworkPending, artworkAttempts <= Self.artworkRetryDelays.count,
               ProcessInfo.processInfo.systemUptime >= nextArtworkAttempt else { return }
         artworkPending = true; artworkAttempts += 1
         let expected = artworkToken
         bridge.artwork(for:track) { [weak self] data in
             guard let self, self.artworkToken == expected, self.track?.key == track.key, !self.demo else { return }
             self.artworkPending = false
-            self.view.artwork = data.flatMap { NSImage(data:$0) }
-            self.artworkTheme = ArtworkPalette.color(from:self.view.artwork); self.applyAppearance()
-            self.nextArtworkAttempt = ProcessInfo.processInfo.systemUptime + 3
+            // Music can return the previous album's bytes with the new track's metadata.
+            if let data, self.lastArtwork?.isStale(data, forAlbum: track.album) != true,
+               let image = NSImage(data: data) {
+                self.lastArtwork = AlbumArtwork(album: track.album, data: data)
+                self.view.artwork = image
+                self.artworkTheme = ArtworkPalette.color(from: image)
+                self.applyAppearance()
+            } else if self.artworkAttempts <= Self.artworkRetryDelays.count {
+                let delay = Self.artworkRetryDelays[self.artworkAttempts - 1]
+                self.nextArtworkAttempt = ProcessInfo.processInfo.systemUptime + delay
+            }
         }
     }
     func loadLyrics(refresh: Bool = false) {

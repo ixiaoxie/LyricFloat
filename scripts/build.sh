@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${LYRICFLOAT_BUILD_DIR:-$ROOT/.build-local}"
-OUT="${LYRICFLOAT_OUTPUT_DIR:-$(dirname "$ROOT")}"
+OUT="${LYRICFLOAT_OUTPUT_DIR:-$ROOT/build-output}"
 mkdir -p "$BUILD/cache" "$OUT"
 export CLANG_MODULE_CACHE_PATH="$BUILD/cache/clang"
 export SWIFTPM_MODULECACHE_OVERRIDE="$BUILD/cache/swift"
