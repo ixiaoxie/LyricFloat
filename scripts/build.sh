@@ -7,9 +7,10 @@ mkdir -p "$BUILD/cache" "$OUT"
 export CLANG_MODULE_CACHE_PATH="$BUILD/cache/clang"
 export SWIFTPM_MODULECACHE_OVERRIDE="$BUILD/cache/swift"
 cd "$ROOT"
-swift build -c release --build-system native --cache-path "$BUILD/cache/spm" --scratch-path "$BUILD" --disable-sandbox --product LyricFloat
-swift build -c release --build-system native --cache-path "$BUILD/cache/spm" --scratch-path "$BUILD" --disable-sandbox --product MusicWatcher
-BIN="$(swift build -c release --build-system native --cache-path "$BUILD/cache/spm" --scratch-path "$BUILD" --disable-sandbox --show-bin-path)"
+SOURCE_PATH_FLAGS=(-Xswiftc -file-prefix-map -Xswiftc "$ROOT=.")
+swift build -c release "${SOURCE_PATH_FLAGS[@]}" --build-system native --cache-path "$BUILD/cache/spm" --scratch-path "$BUILD" --disable-sandbox --product LyricFloat
+swift build -c release "${SOURCE_PATH_FLAGS[@]}" --build-system native --cache-path "$BUILD/cache/spm" --scratch-path "$BUILD" --disable-sandbox --product MusicWatcher
+BIN="$(swift build -c release "${SOURCE_PATH_FLAGS[@]}" --build-system native --cache-path "$BUILD/cache/spm" --scratch-path "$BUILD" --disable-sandbox --show-bin-path)"
 STAGING="$(mktemp -d "${TMPDIR:-/tmp}/lyricfloat.XXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
 APP="$STAGING/浮光歌词.app"
