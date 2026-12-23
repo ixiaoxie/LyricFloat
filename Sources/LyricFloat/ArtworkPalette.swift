@@ -2,10 +2,11 @@ import AppKit
 import LyricCore
 
 enum ArtworkPalette {
-    static func color(from image:NSImage?) -> NSColor {
-        guard let image,
+    static func sample(_ image: NSImage) -> (fingerprint: Data, color: NSColor)? {
+        guard image.isValid,
               let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:32,pixelsHigh:32,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:128,bitsPerPixel:32),
-              let context = NSGraphicsContext(bitmapImageRep:bitmap) else { return .white }
+              let context = NSGraphicsContext(bitmapImageRep:bitmap),
+              let bytes = bitmap.bitmapData else { return nil }
         NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = context
         image.draw(in:NSRect(x:0,y:0,width:32,height:32),from:.zero,operation:.copy,fraction:1)
         NSGraphicsContext.restoreGraphicsState()
@@ -16,6 +17,7 @@ enum ArtworkPalette {
             }
         } }
         let c = ArtworkColor.dominant(pixels)
-        return NSColor(srgbRed:c.r,green:c.g,blue:c.b,alpha:1)
+        let fingerprint = Data(bytes: bytes, count: bitmap.bytesPerPlane)
+        return (fingerprint, NSColor(srgbRed:c.r,green:c.g,blue:c.b,alpha:1))
     }
 }

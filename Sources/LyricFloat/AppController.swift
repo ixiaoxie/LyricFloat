@@ -26,8 +26,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var favorited:Bool?
     var favoritePending = false
     private var favoriteFailure: String?
-    private static let artworkRetryDelays: [TimeInterval] = [0.75, 1.5, 3, 3, 3]
-    private var lastArtwork: AlbumArtwork?
+    private static let artworkRetryDelays: [TimeInterval] = [0.5, 0.75, 1, 1.5, 2, 3, 5, 8]
+    private let artworkCache = NSCache<NSString, NSImage>()
+    private var catalogTask: Task<Void, Never>?
+    private var artworkStatus = "idle"
+    private var catalogRetryDelay = 2.0
+    private var nextCatalogAttempt = 0.0
+    private var artworkHistory = AlbumArtworkHistory()
+    private var artworkFingerprint: Data?
+    private var artworkRecheckUntil = 0.0
     var artworkTheme = NSColor.white
     var artworkToken = UUID()
     var artworkAttempts = 0
@@ -144,8 +151,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.seekPosition = nil
                     if !self.scrubActive { self.scrubTrackKey = nil }
                     self.track = newTrack; self.document = nil; self.source = ""
-                    self.view.artwork = nil; self.artworkTheme = .white; self.applyAppearance(); self.artworkToken = UUID()
-                    self.artworkAttempts = 0; self.artworkPending = false; self.nextArtworkAttempt = 0
+                    self.resetArtwork()
                     self.loadLyrics()
                 } else if self.document == nil, let retry = self.nextLyricRetry, now >= retry {
                     self.loadLyrics()
@@ -165,35 +171,109 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func clearTrack() {
         if track != nil { fetchTask?.cancel(); generation = UUID() }
-        track = nil; sample = nil; document = nil; source = ""; view.artwork = nil; favorited = nil
+        track = nil; sample = nil; document = nil; source = ""; favorited = nil
         favoriteFailure = nil
         nextLyricRetry = nil
-        artworkTheme = .white; applyAppearance()
-        lastArtwork = nil
-        artworkToken = UUID(); artworkPending = false
+        resetArtwork()
         seekPosition = nil; scrubTrackKey = nil
     }
+
+    private func resetArtwork() {
+        catalogTask?.cancel()
+        catalogTask = nil
+        nextCatalogAttempt = 0
+        let cached = track.flatMap { artworkCache.object(forKey: $0.key as NSString) }
+        let sample = cached.flatMap(ArtworkPalette.sample)
+        catalogRetryDelay = 2
+        artworkStatus = cached == nil ? "waiting" : "cache"
+        view.artwork = cached
+        artworkTheme = sample?.color ?? .white
+        artworkFingerprint = sample?.fingerprint
+        artworkToken = UUID()
+        artworkAttempts = 0
+        nextArtworkAttempt = 0
+        artworkRecheckUntil = 0
+        applyAppearance()
+    }
+
     func loadArtworkIfNeeded() {
-        guard let track, view.artwork == nil, !artworkPending, artworkAttempts <= Self.artworkRetryDelays.count,
-              ProcessInfo.processInfo.systemUptime >= nextArtworkAttempt else { return }
-        artworkPending = true; artworkAttempts += 1
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !demo, let track, !artworkPending, now >= nextArtworkAttempt else { return }
+        artworkPending = true
         let expected = artworkToken
         bridge.artwork(for:track) { [weak self] data in
-            guard let self, self.artworkToken == expected, self.track?.key == track.key, !self.demo else { return }
+            guard let self else { return }
             self.artworkPending = false
-            // Music can return the previous album's bytes with the new track's metadata.
-            if let data, self.lastArtwork?.isStale(data, forAlbum: track.album) != true,
-               let image = NSImage(data: data) {
-                self.lastArtwork = AlbumArtwork(album: track.album, data: data)
-                self.view.artwork = image
-                self.artworkTheme = ArtworkPalette.color(from: image)
-                self.applyAppearance()
-            } else if self.artworkAttempts <= Self.artworkRetryDelays.count {
-                let delay = Self.artworkRetryDelays[self.artworkAttempts - 1]
-                self.nextArtworkAttempt = ProcessInfo.processInfo.systemUptime + delay
+            guard self.artworkToken == expected, self.track?.key == track.key, !self.demo else {
+                self.loadArtworkIfNeeded()
+                return
+            }
+
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let data, let image = NSImage(data: data), let artwork = ArtworkPalette.sample(image),
+                  self.artworkHistory.accept(artwork.fingerprint, forTrack: track.key, album: track.artworkAlbum) else {
+                self.loadCatalogArtworkIfNeeded(for: track)
+                let delay = Self.artworkRetryDelays[self.artworkAttempts]
+                self.artworkAttempts = min(self.artworkAttempts + 1, Self.artworkRetryDelays.count - 1)
+                self.nextArtworkAttempt = now + delay
+                return
+            }
+
+            // A cover with no history may still be stale. Poll more often after
+            // the first image and keep checking at a low rate for late updates.
+            if self.artworkFingerprint == nil { self.artworkRecheckUntil = now + 4 }
+            self.artworkAttempts = 0
+            self.nextArtworkAttempt = now + (now < self.artworkRecheckUntil ? 1.5 : 15)
+            guard self.artworkFingerprint != artwork.fingerprint else { return }
+            self.catalogTask?.cancel()
+            self.catalogTask = nil
+            self.artworkStatus = "music"
+            self.displayArtwork(image, sample: artwork, for: track)
+        }
+    }
+
+    private func loadCatalogArtworkIfNeeded(for track: MusicTrack) {
+        guard view.artwork == nil, catalogTask == nil,
+              ProcessInfo.processInfo.systemUptime >= nextCatalogAttempt else { return }
+        let expected = artworkToken
+        artworkStatus = "searching"
+        catalogTask = Task { @MainActor [weak self] in
+            let result: Result<Data?, Error>
+            do { result = .success(try await CatalogArtwork.fetch(for: track)) }
+            catch { result = .failure(error) }
+            guard !Task.isCancelled, let self, self.artworkToken == expected,
+                  self.track?.key == track.key, !self.demo else { return }
+            self.catalogTask = nil
+            guard self.view.artwork == nil else { return }
+            self.nextCatalogAttempt = ProcessInfo.processInfo.systemUptime + self.catalogRetryDelay
+            self.catalogRetryDelay = min(60, self.catalogRetryDelay * 3)
+            switch result {
+            case .failure(let error):
+                self.artworkStatus = "request failed: \((error as NSError).code)"
+                return
+            case .success(nil):
+                self.artworkStatus = "no match"
+                return
+            case .success(let bytes?):
+                guard let image = NSImage(data: bytes), let sample = ArtworkPalette.sample(image) else {
+                    self.artworkStatus = "invalid image"
+                    return
+                }
+                self.artworkStatus = "catalog"
+                self.displayArtwork(image, sample: sample, for: track)
             }
         }
     }
+
+    private func displayArtwork(_ image: NSImage, sample: (fingerprint: Data, color: NSColor), for track: MusicTrack) {
+        artworkCache.countLimit = 12
+        artworkCache.setObject(image, forKey: track.key as NSString)
+        artworkFingerprint = sample.fingerprint
+        view.artwork = image
+        artworkTheme = sample.color
+        applyAppearance()
+    }
+
     func loadLyrics(refresh: Bool = false) {
         guard let track else { return }
         fetchTask?.cancel()
@@ -268,6 +348,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if now - lastDiagnostic >= 1 {
             lastDiagnostic = now
             var state: [String:Any] = ["updatedAt":ISO8601DateFormatter().string(from:Date()),"mode":demo ? "demo" : "music","track":track?.title ?? "","artist":track?.artist ?? "","position":position,"playing":view.playing,"stale":stale,"lineIndex":document?.lineIndex(at:position + offset) ?? -1,"lineCount":document?.lines.count ?? 0,"source":source,"status":connectionError?.localizedDescription ?? message,"windowVisible":panel.isVisible || windows.islandPanel.isVisible,"locked":locked,"windowMode":view.mode.rawValue,"windowFrame":NSStringFromRect(panel.frame),"floatingFrame":NSStringFromRect(windows.floatingFrame),"hasArtwork":view.artwork != nil,"lastCommand":lastCommand,"commandCount":commandCount,"seekPending":seekPending,"lyricColor":defaults.string(forKey:"lyricColor") ?? "white","windowOpacity":panel.alphaValue,"backgroundOpacity":0,"lyricOpacity":view.lyricOpacity]
+            state["artworkStatus"] = artworkStatus
+            state["islandHasArtwork"] = windows.islandView.artwork != nil
             state["floatingVisible"] = panel.isVisible; state["islandVisible"] = windows.islandPanel.isVisible
             state["islandMode"] = windows.islandView.mode.rawValue; state["islandFrame"] = NSStringFromRect(windows.islandPanel.frame)
             state["externalFullScreen"] = windows.externalFullScreen; state["compactLyricsHidden"] = windows.islandView.compactLyricsHidden

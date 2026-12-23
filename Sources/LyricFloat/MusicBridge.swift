@@ -8,7 +8,13 @@ struct MusicTrack: Codable, Equatable {
     var artist: String
     var album: String
     var duration: Double
+    var albumArtist: String? = nil
     var key: String { "\(id)|\(title)|\(artist)|\(album)|\(Int(duration))" }
+    var artworkAlbum: String? {
+        guard !album.isEmpty else { return nil }
+        let credit = albumArtist.flatMap { $0.isEmpty ? nil : $0 } ?? artist
+        return credit.isEmpty ? nil : "\(credit.count):\(credit)\(album)"
+    }
 }
 struct MusicSnapshot: Decodable {
     var state: String
@@ -68,7 +74,8 @@ final class MusicBridge {
       if (!title || !Number.isFinite(duration) || duration < 0) return result;
       result.track = {
         id:string(optional(() => t.persistentID())), title:title,
-        artist:string(optional(() => t.artist())), album:string(optional(() => t.album())), duration:duration
+        artist:string(optional(() => t.artist())), album:string(optional(() => t.album())), duration:duration,
+        albumArtist:string(optional(() => t.albumArtist()))
       };
       result.favorited = favoriteValue(t);
       return result;
