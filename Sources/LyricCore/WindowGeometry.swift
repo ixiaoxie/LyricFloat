@@ -50,7 +50,7 @@ public enum WindowGeometry {
     }
 
     public static func dockedFrame(screen: CGRect, topInset: CGFloat, notchWidth: CGFloat, expanded: Bool, hideLyrics: Bool = false) -> CGRect {
-        let width = min(screen.width, expanded ? screen.width * 0.42 : max(screen.width * 0.16, notchWidth + 56))
+        let width = min(screen.width, expanded ? max(560, screen.width * 0.42) : max(screen.width * 0.16, notchWidth + 56))
         let height = expanded ? topInset + 184 : max(28,topInset) + (hideLyrics ? 0 : 30)
         return CGRect(x: screen.midX - width / 2, y: screen.maxY - height, width: width, height: height)
     }

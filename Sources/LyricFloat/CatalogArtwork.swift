@@ -12,12 +12,16 @@ enum CatalogArtwork {
         let trackTimeMillis: Double?
         let artworkUrl100: String?
 
+        private func normalizedName(_ name: String) -> String {
+            let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                .folding(options: [.widthInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            // Foundation leaves 嶽 unchanged even in artist names such as 張震嶽.
+            let simplified = text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
+            return simplified.replacingOccurrences(of: "嶽", with: "岳")
+        }
+
         private func matches(_ name: String, _ expected: String) -> Bool {
-            if name.caseInsensitiveCompare(expected) == .orderedSame { return true }
-            let transform = StringTransform("Traditional-Simplified")
-            guard let actual = name.applyingTransform(transform, reverse: false),
-                  let target = expected.applyingTransform(transform, reverse: false) else { return false }
-            return actual.caseInsensitiveCompare(target) == .orderedSame
+            name == expected || normalizedName(name) == normalizedName(expected)
         }
 
         func imageURL(for track: MusicTrack) -> URL? {
@@ -42,6 +46,7 @@ enum CatalogArtwork {
         for country in [region, "us"] where !countries.contains(country) {
             countries.append(country)
         }
+        var lastFailure: Error?
         for country in countries {
             try Task.checkCancellation()
             var query = URLComponents(string: "https://itunes.apple.com/search")!
@@ -52,15 +57,29 @@ enum CatalogArtwork {
                 URLQueryItem(name: "country", value: country)
             ]
             guard let url = query.url else { return nil }
-            guard let (data, response) = try? await session.data(for: URLRequest(url: url, timeoutInterval: 3)),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let responseBody = try? JSONDecoder().decode(Response.self, from: data) else { continue }
-            guard let image = responseBody.results.lazy.compactMap({ $0.imageURL(for: track) }).first else { continue }
-            try Task.checkCancellation()
-            let (bytes, result) = try await session.data(for: URLRequest(url: image, timeoutInterval: 5))
-            guard (result as? HTTPURLResponse)?.statusCode == 200, result.mimeType?.hasPrefix("image/") == true else { return nil }
-            return bytes
+            do {
+                let data = try await download(url, session: session, timeout: 3)
+                let response = try JSONDecoder().decode(Response.self, from: data)
+                guard let image = response.results.lazy.compactMap({ $0.imageURL(for: track) }).first else { continue }
+                try Task.checkCancellation()
+                return try await download(image, session: session, timeout: 5, image: true)
+            } catch {
+                try Task.checkCancellation()
+                lastFailure = error
+            }
         }
+        if let lastFailure { throw lastFailure }
         return nil
+    }
+
+    private static func download(_ url: URL, session: URLSession, timeout: TimeInterval, image: Bool = false) async throws -> Data {
+        let (bytes, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: timeout))
+        guard (response as? HTTPURLResponse)?.statusCode == 200, !bytes.isEmpty else {
+            throw URLError(.badServerResponse)
+        }
+        if image && response.mimeType?.hasPrefix("image/") != true {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return bytes
     }
 }

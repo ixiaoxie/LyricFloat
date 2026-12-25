@@ -210,11 +210,17 @@ XCTAssertEqual(MusicLyricsStep.next(fullScreen:false,playerVisible:true,lyricsOn
 XCTAssertEqual(MusicFollowPolicy.action(enabled:true,session:"B",handled:"A",mainRunning:true,mainExiting:true), .none)
 XCTAssertEqual(MusicFollowPolicy.action(enabled:true,session:"B",handled:"A",mainRunning:false,mainExiting:true), .launch)
 XCTAssertEqual(MusicLyricsStep.next(fullScreen:false,playerVisible:true,lyricsOn:true,minimized:true), .restoreWindow)
-for width:CGFloat in [1280,1512,1920,2560,3840] {
+for width:CGFloat in [1024,1280,1440,1470,1512,1728,1920,2560,3840] {
     let screen = CGRect(x: -width,y:0,width:width,height:1080)
     XCTAssertEqual(WindowGeometry.dockedFrame(screen:screen,topInset:0,notchWidth:0,expanded:false).width, width * 0.16)
-    XCTAssertEqual(WindowGeometry.dockedFrame(screen:screen,topInset:0,notchWidth:0,expanded:true).width, width * 0.42)
+    XCTAssertEqual(WindowGeometry.dockedFrame(screen:screen,topInset:0,notchWidth:0,expanded:true).width, max(560, width * 0.42))
 }
+let narrowBuiltIn = CGRect(x: 0, y: 0, width: 1024, height: 665)
+let narrowExpanded = WindowGeometry.dockedFrame(screen: narrowBuiltIn, topInset: 38, notchWidth: 180, expanded: true)
+XCTAssertEqual(narrowExpanded, CGRect(x: 232, y: 443, width: 560, height: 222))
+let narrowCompact = WindowGeometry.dockedFrame(screen: narrowBuiltIn, topInset: 38, notchWidth: 180, expanded: false)
+XCTAssertEqual(narrowCompact.width, 236)
+XCTAssertEqual(narrowCompact.maxY, narrowBuiltIn.maxY)
 let displays = [CGRect(x:0,y:0,width:1512,height:982), CGRect(x:-2560,y:0,width:2560,height:1440)]
 XCTAssertEqual(WindowGeometry.dropScreenIndex(at:CGPoint(x:-1200,y:700),screens:displays),1)
 XCTAssertEqual(WindowGeometry.dropScreenIndex(at:CGPoint(x:800,y:500),screens:displays),0)

@@ -71,8 +71,6 @@ final class OverlayView: NSView {
         if oldValue && !compactLyricsHidden { marqueeBegan = ProcessInfo.processInfo.systemUptime }
     } }
     var allowsDragging = true
-    var onMenu: (() -> NSMenu)?
-    var onContextMenu: (() -> NSMenu)?
     var onInteraction: ((Bool) -> Void)?
     var onActivate: (() -> Void)?
     var onInteractionEnd: (() -> Void)?
@@ -81,7 +79,7 @@ final class OverlayView: NSView {
     var onSeek: ((Double) -> Void)?
     var onScrubState: ((Bool) -> Void)?
     var onSettings: (() -> Void)?
-    var onFloatingSettings: ((NSView) -> Void)?
+    var onQuickAdjust: ((OverlayView, NSPoint) -> Void)?
     var floatingHovered = false { didSet { if oldValue != floatingHovered { updateFloatingToolbar() } } }
     var floatingLocked = false { didSet {
         if floatingLocked { floatingHovered = false; floatingInteraction = false }
@@ -95,7 +93,6 @@ final class OverlayView: NSView {
     private let forward = TransportButton()
     private let gear = TransportButton()
     private let lockButton = TransportButton()
-    private let menuButton = TransportButton()
     private let seek = SeekSlider()
     private let favorite = TransportButton()
     private let searchButton = TransportButton()
@@ -122,11 +119,13 @@ final class OverlayView: NSView {
             button.target = self; button.action = #selector(transport(_:)); button.tag = tag
             button.setButtonType(.momentaryChange); addSubview(button)
         }
-        for (button,symbol,label,selector) in [(gear,"gearshape.fill","歌词外观设置",#selector(settings)),(menuButton,"line.3.horizontal","歌词菜单",#selector(showMenu))] {
-            button.isBordered = false; button.imagePosition = .imageOnly; button.contentTintColor = .white.withAlphaComponent(0.7)
-            button.image = NSImage(systemSymbolName:symbol,accessibilityDescription:label)
-            button.setAccessibilityLabel(label); button.toolTip = label; button.target = self; button.action = selector; addSubview(button)
-        }
+        gear.isBordered = false
+        gear.imagePosition = .imageOnly
+        gear.setAccessibilityLabel("浮光歌词设置")
+        gear.toolTip = "浮光歌词设置"
+        gear.target = self
+        gear.action = #selector(settings)
+        addSubview(gear)
         for (button,symbol,label,action) in [(favorite,"heart","喜欢当前歌曲",#selector(toggleFavorite)),(searchButton,"magnifyingglass","搜索与选择歌词",#selector(searchLyrics))] {
             button.isBordered = false; button.imagePosition = .imageOnly
             button.image = NSImage(systemSymbolName:symbol,accessibilityDescription:label)
@@ -162,17 +161,8 @@ final class OverlayView: NSView {
     @objc private func toggleFavorite() { onFavorite?() }
     @objc private func searchLyrics() { onSearch?() }
     @objc private func openMusicLyrics() { onOpenMusicLyrics?() }
-    @objc private func settings() {
-        guard mode == .floating, let onFloatingSettings else { onSettings?(); return }
-        setInteraction(true)
-        onFloatingSettings(gear)
-    }
-    func closeFloatingSettings() { setInteraction(false) }
-    @objc private func showMenu() {
-        onInteraction?(true)
-        onMenu?().popUp(positioning:nil,at:NSPoint(x:12,y:bounds.height-28),in:self)
-        onInteraction?(false)
-    }
+    @objc private func settings() { onSettings?() }
+    func closeQuickAdjust() { setInteraction(false) }
     private func updateControls() {
         play.image = NSImage(systemSymbolName: playing ? "pause.fill" : "play.fill", accessibilityDescription: playing ? "暂停" : "播放")
         play.setAccessibilityLabel(playing ? "暂停" : "播放"); play.toolTip = playing ? "暂停" : "播放"
@@ -196,7 +186,7 @@ final class OverlayView: NSView {
         for button in [back, play, forward] { button.contentTintColor = floating ? .labelColor : .white }
         lockButton.contentTintColor = .labelColor
         gear.contentTintColor = floating ? .secondaryLabelColor : .white.withAlphaComponent(0.7)
-        gear.image = NSImage(systemSymbolName: floating ? "gearshape" : "gearshape.fill", accessibilityDescription: "歌词外观设置")
+        gear.image = NSImage(systemSymbolName: floating ? "gearshape" : "gearshape.fill", accessibilityDescription: "浮光歌词设置")
         updateControls()
     }
 
@@ -268,7 +258,6 @@ final class OverlayView: NSView {
         }
         gear.isHidden = mode != .expanded && !showsFloatingToolbar
         lockButton.isHidden = !showsFloatingToolbar
-        menuButton.isHidden = mode != .expanded
         seek.isHidden = mode != .expanded
         searchButton.isHidden = mode != .expanded
         songLink.isHidden = mode != .expanded
@@ -287,7 +276,6 @@ final class OverlayView: NSView {
         forward.frame = NSRect(x: middle.midX+34,y:14,width:36,height:32)
         seek.frame = NSRect(x:middle.minX,y:72,width:middle.width,height:20)
         gear.frame = NSRect(x:bounds.width-32,y:bounds.height-26,width:20,height:20)
-        menuButton.frame = NSRect(x:12,y:bounds.height-26,width:20,height:20)
         favorite.frame = NSRect(x:middle.maxX-25,y:bounds.height-topInset-59,width:26,height:26)
         searchButton.frame = NSRect(x:bounds.width-36,y:4,width:24,height:22)
     }
@@ -311,10 +299,9 @@ final class OverlayView: NSView {
         else if mode == .compact { onActivate?() }
     }
     override func rightMouseDown(with event: NSEvent) {
-        guard !floatingLocked else { return }
+        guard !floatingLocked, let onQuickAdjust else { return }
         setInteraction(true)
-        if let menu = (onContextMenu ?? onMenu)?() { NSMenu.popUpContextMenu(menu, with: event, for: self) }
-        setInteraction(false)
+        onQuickAdjust(self, convert(event.locationInWindow, from: nil))
     }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)

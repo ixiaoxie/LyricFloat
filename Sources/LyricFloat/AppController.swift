@@ -29,6 +29,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private static let artworkRetryDelays: [TimeInterval] = [0.5, 0.75, 1, 1.5, 2, 3, 5, 8]
     private let artworkCache = NSCache<NSString, NSImage>()
     private var catalogTask: Task<Void, Never>?
+    private var localArtworkStatus = "waiting"
     private var artworkStatus = "idle"
     private var catalogRetryDelay = 2.0
     private var nextCatalogAttempt = 0.0
@@ -86,11 +87,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
         panel.contentView = view
         view.fontSize = CGFloat(FloatingLyricAppearance.fontSize(in: defaults))
-        view.onMenu = { [weak self] in self?.makeMenu() ?? NSMenu() }
         view.onCommand = { [weak self] command in self?.control(command) }
         view.onSettings = { [weak self] in self?.showAppearance() }
         view.onToggleFloatingLock = { [weak self] in self?.toggleLock() }
-        view.onFloatingSettings = { [weak self] anchor in self?.showFloatingSettings(from: anchor) }
+        view.onQuickAdjust = { [weak self] anchor, point in self?.showQuickAdjust(from: anchor, at: point) }
         view.onFavorite = { [weak self] in self?.toggleFavorite() }
         view.onSearch = { [weak self] in self?.showLyricSearch() }
         view.onOpenMusicLyrics = { [weak self] in self?.openMusicLyrics() }
@@ -107,8 +107,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         resetPosition(save:false)
         windows = WindowCoordinator(panel:panel,view:view,defaults:defaults)
         let island = windows.islandView
-        island.onMenu = view.onMenu; island.onCommand = view.onCommand; island.onSettings = view.onSettings
-        island.onContextMenu = { [weak self] in self?.makeMenu(includeFloatingControls: false) ?? NSMenu() }
+        island.onCommand = view.onCommand; island.onSettings = view.onSettings
+        island.onQuickAdjust = view.onQuickAdjust
         island.onFavorite = view.onFavorite; island.onSearch = view.onSearch
         island.onOpenMusicLyrics = view.onOpenMusicLyrics
         island.onSeekPreview = view.onSeekPreview; island.onScrubState = view.onScrubState; island.onSeek = view.onSeek
@@ -185,6 +185,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let cached = track.flatMap { artworkCache.object(forKey: $0.key as NSString) }
         let sample = cached.flatMap(ArtworkPalette.sample)
         catalogRetryDelay = 2
+        localArtworkStatus = "waiting"
         artworkStatus = cached == nil ? "waiting" : "cache"
         view.artwork = cached
         artworkTheme = sample?.color ?? .white
@@ -210,8 +211,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
 
             let now = ProcessInfo.processInfo.systemUptime
-            guard let data, let image = NSImage(data: data), let artwork = ArtworkPalette.sample(image),
+            let image = data.flatMap { NSImage(data: $0) }
+            let artwork = image.flatMap(ArtworkPalette.sample)
+            guard let image, let artwork,
                   self.artworkHistory.accept(artwork.fingerprint, forTrack: track.key, album: track.artworkAlbum) else {
+                if data == nil { self.localArtworkStatus = "unavailable" }
+                else if artwork == nil { self.localArtworkStatus = "invalid image" }
+                else { self.localArtworkStatus = "stale image" }
                 self.loadCatalogArtworkIfNeeded(for: track)
                 let delay = Self.artworkRetryDelays[self.artworkAttempts]
                 self.artworkAttempts = min(self.artworkAttempts + 1, Self.artworkRetryDelays.count - 1)
@@ -219,6 +225,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
 
+            self.localArtworkStatus = "accepted"
             // A cover with no history may still be stale. Poll more often after
             // the first image and keep checking at a low rate for late updates.
             if self.artworkFingerprint == nil { self.artworkRecheckUntil = now + 4 }
@@ -348,6 +355,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if now - lastDiagnostic >= 1 {
             lastDiagnostic = now
             var state: [String:Any] = ["updatedAt":ISO8601DateFormatter().string(from:Date()),"mode":demo ? "demo" : "music","track":track?.title ?? "","artist":track?.artist ?? "","position":position,"playing":view.playing,"stale":stale,"lineIndex":document?.lineIndex(at:position + offset) ?? -1,"lineCount":document?.lines.count ?? 0,"source":source,"status":connectionError?.localizedDescription ?? message,"windowVisible":panel.isVisible || windows.islandPanel.isVisible,"locked":locked,"windowMode":view.mode.rawValue,"windowFrame":NSStringFromRect(panel.frame),"floatingFrame":NSStringFromRect(windows.floatingFrame),"hasArtwork":view.artwork != nil,"lastCommand":lastCommand,"commandCount":commandCount,"seekPending":seekPending,"lyricColor":defaults.string(forKey:"lyricColor") ?? "white","windowOpacity":panel.alphaValue,"backgroundOpacity":0,"lyricOpacity":view.lyricOpacity]
+            state["localArtworkStatus"] = localArtworkStatus
             state["artworkStatus"] = artworkStatus
             state["islandHasArtwork"] = windows.islandView.artwork != nil
             state["floatingVisible"] = panel.isVisible; state["islandVisible"] = windows.islandPanel.isVisible
@@ -419,7 +427,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         floatingSettings?.updateAppearance(tint: selectedLyricTint, opacity: Double(view.lyricOpacity), font: Int(view.fontSize))
     }
 
-    private func showFloatingSettings(from anchor: NSView) {
+    private func showQuickAdjust(from anchor: OverlayView, at point: NSPoint) {
         if floatingSettings == nil {
             let settings = FloatingLyricSettings()
             settings.onAppearanceChange = { [weak self] tint, opacity, font in
@@ -440,12 +448,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 self.render()
             }
-            settings.onClose = { [weak self] in self?.view.closeFloatingSettings() }
             floatingSettings = settings
         }
         refreshFloatingAppearance()
         floatingSettings?.updateTiming(track == nil ? nil : offset)
-        floatingSettings?.present(from: anchor)
+        floatingSettings?.present(from: anchor, at: point)
     }
 
     @objc func toggleFavorite() {
@@ -503,7 +510,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.setFrameOrigin(NSPoint(x:screen.visibleFrame.midX-panel.frame.width/2,y:screen.visibleFrame.minY+68))
         if save { defaults.set(NSStringFromPoint(panel.frame.origin),forKey:"windowOrigin") }
     }
-    func makeMenu(includeFloatingControls: Bool = true) -> NSMenu {
+    func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         func item(_ title: String, _ action: Selector, _ key: String = "", checked: Bool = false, in targetMenu: NSMenu) {
@@ -514,19 +521,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         item("显示悬浮歌词", #selector(toggleVisible), "h", checked: windows.floatingEnabled, in: menu)
         item("显示刘海歌词", #selector(toggleDock), checked: windows.islandEnabled, in: menu)
-        if includeFloatingControls {
-            item(locked ? "解锁悬浮歌词" : "锁定悬浮歌词", #selector(toggleLock), "l", in: menu)
-            let timing = NSMenu(title: "调整歌词时间")
-            item("提前 0.5 秒", #selector(earlier), in: timing)
-            item("延后 0.5 秒", #selector(later), in: timing)
-            item("恢复原始时间", #selector(resetOffset), in: timing)
-            let timingItem = NSMenuItem(title: timing.title, action: nil, keyEquivalent: "")
-            timingItem.submenu = timing
-            timingItem.isEnabled = track != nil
-            menu.addItem(timingItem)
-        }
-
-        item("设置…", #selector(showAppearance), ",", in: menu)
+        item(locked ? "解锁悬浮歌词" : "锁定悬浮歌词", #selector(toggleLock), "l", in: menu)
         menu.addItem(.separator())
         item("退出浮光歌词", #selector(quit), "q", in: menu)
         return menu

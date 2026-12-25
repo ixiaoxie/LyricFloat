@@ -3,7 +3,7 @@ import AppKit
 final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
     var onAppearanceChange: ((LyricTint, Double, Int) -> Void)?
     var onTimingChange: ((Int) -> Void)?
-    var onClose: (() -> Void)?
+    private weak var anchor: OverlayView?
     private let popover = NSPopover()
     private let colors = NSPopUpButton()
     private let opacity = NSSlider()
@@ -40,7 +40,7 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
             add(label, x: padding, centerY: centerY, width: labelWidth, height: label.fittingSize.height)
         }
 
-        addLabel(NSTextField(labelWithString: "歌词字号"), centerY: fontRowY)
+        addLabel(NSTextField(labelWithString: "悬浮歌词字号"), centerY: fontRowY)
         let fontValueWidth: CGFloat = 42
         add(fontValue, x: controlX, centerY: fontRowY, width: fontValueWidth, height: fontValue.fittingSize.height)
         fontSize.minValue = Double(FloatingLyricAppearance.fontRange.lowerBound)
@@ -55,11 +55,11 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
         LyricTint.configure(colors)
         add(colors, x: controlX, centerY: colorRowY, width: controlWidth, height: 27)
 
-        addLabel(NSTextField(labelWithString: "文字不透明度"), centerY: opacityRowY)
+        addLabel(NSTextField(labelWithString: "悬浮窗不透明度"), centerY: opacityRowY)
         opacity.minValue = FloatingLyricAppearance.minimumOpacity
         opacity.maxValue = 1
         opacity.isContinuous = true
-        opacity.setAccessibilityLabel("文字不透明度")
+        opacity.setAccessibilityLabel("悬浮窗不透明度")
         opacityValue.alignment = .right
         let percentWidth: CGFloat = 40
         let sliderWidth = controlWidth - percentWidth - 8
@@ -92,10 +92,16 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
         }
     }
 
-    func present(from anchor: NSView) {
-        if popover.isShown { popover.performClose(nil); return }
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-        if !popover.isShown { onClose?() }
+    func present(from view: OverlayView, at point: NSPoint) {
+        if popover.isShown {
+            popover.performClose(nil)
+            view.closeQuickAdjust()
+            return
+        }
+        anchor = view
+        let target = NSRect(origin: point, size: NSSize(width: 1, height: 1))
+        popover.show(relativeTo: target, of: view, preferredEdge: .minY)
+        if !popover.isShown { anchor?.closeQuickAdjust() }
     }
 
     func updateAppearance(tint: LyricTint, opacity value: Double, font: Int) {
@@ -116,7 +122,7 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
 
     func close() { if popover.isShown { popover.performClose(nil) } }
 
-    func popoverDidClose(_ notification: Notification) { onClose?() }
+    func popoverDidClose(_ notification: Notification) { anchor?.closeQuickAdjust() }
 
     private func updateLabels() {
         fontValue.stringValue = "\(fontSize.integerValue) pt"
