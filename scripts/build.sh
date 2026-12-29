@@ -22,8 +22,12 @@ HELPER="$APP/Contents/Library/LoginItems/MusicWatcher.app"
 mkdir -p "$HELPER/Contents/MacOS"
 cp "$BIN/MusicWatcher" "$HELPER/Contents/MacOS/MusicWatcher"
 cp "$ROOT/scripts/Watcher-Info.plist" "$HELPER/Contents/Info.plist"
+# Remove linker debug maps containing local build paths before signing.
+for binary in "$APP/Contents/MacOS/LyricFloat" "$HELPER/Contents/MacOS/MusicWatcher"; do
+    /usr/bin/strip -S "$binary"
+done
 # A new binary must receive a fresh SM launch constraint on locally signed updates.
-FINGERPRINT="$(cat "$BIN/MusicWatcher" "$ROOT/scripts/Watcher-Info.plist" | shasum -a 256 | cut -c1-16)"
+FINGERPRINT="$(cat "$HELPER/Contents/MacOS/MusicWatcher" "$ROOT/scripts/Watcher-Info.plist" | shasum -a 256 | cut -c1-16)"
 HELPER_ID="local.youhao.LyricFloat.MusicWatcher.v$FINGERPRINT"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $HELPER_ID" "$HELPER/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :LFWatcherIdentifier string $HELPER_ID" "$HELPER/Contents/Info.plist"

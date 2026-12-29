@@ -27,7 +27,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var favoritePending = false
     private var favoriteFailure: String?
     private static let artworkRetryDelays: [TimeInterval] = [0.5, 0.75, 1, 1.5, 2, 3, 5, 8]
-    private let artworkCache = NSCache<NSString, NSImage>()
+    private final class CachedCover {
+        let image: NSImage
+        let fromCatalog: Bool
+
+        init(image: NSImage, fromCatalog: Bool) {
+            self.image = image
+            self.fromCatalog = fromCatalog
+        }
+    }
+    private let artworkCache = NSCache<NSString, CachedCover>()
+    private var catalogConfirmed = false
     private var catalogTask: Task<Void, Never>?
     private var localArtworkStatus = "waiting"
     private var artworkStatus = "idle"
@@ -183,11 +193,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         catalogTask = nil
         nextCatalogAttempt = 0
         let cached = track.flatMap { artworkCache.object(forKey: $0.key as NSString) }
-        let sample = cached.flatMap(ArtworkPalette.sample)
+        let sample = cached.flatMap { ArtworkPalette.sample($0.image) }
+        catalogConfirmed = cached?.fromCatalog == true
         catalogRetryDelay = 2
         localArtworkStatus = "waiting"
         artworkStatus = cached == nil ? "waiting" : "cache"
-        view.artwork = cached
+        view.artwork = cached?.image
         artworkTheme = sample?.color ?? .white
         artworkFingerprint = sample?.fingerprint
         artworkToken = UUID()
@@ -199,7 +210,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func loadArtworkIfNeeded() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard !demo, let track, !artworkPending, now >= nextArtworkAttempt else { return }
+        guard !demo, let track, !catalogConfirmed, !artworkPending, now >= nextArtworkAttempt else { return }
         artworkPending = true
         let expected = artworkToken
         bridge.artwork(for:track) { [weak self] data in
@@ -210,6 +221,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
 
+            guard !self.catalogConfirmed else { return }
             let now = ProcessInfo.processInfo.systemUptime
             let image = data.flatMap { NSImage(data: $0) }
             let artwork = image.flatMap(ArtworkPalette.sample)
@@ -232,8 +244,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.artworkAttempts = 0
             self.nextArtworkAttempt = now + (now < self.artworkRecheckUntil ? 1.5 : 15)
             guard self.artworkFingerprint != artwork.fingerprint else { return }
-            self.catalogTask?.cancel()
-            self.catalogTask = nil
             self.artworkStatus = "music"
             self.displayArtwork(image, sample: artwork, for: track)
         }
@@ -251,7 +261,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard !Task.isCancelled, let self, self.artworkToken == expected,
                   self.track?.key == track.key, !self.demo else { return }
             self.catalogTask = nil
-            guard self.view.artwork == nil else { return }
+            // A local read can finish during a lookup. Keep it on failure, but
+            // give the exact catalog match priority over unverified Music bytes.
+            if self.view.artwork != nil {
+                guard case .success(.some) = result else { return }
+            }
             self.nextCatalogAttempt = ProcessInfo.processInfo.systemUptime + self.catalogRetryDelay
             self.catalogRetryDelay = min(60, self.catalogRetryDelay * 3)
             switch result {
@@ -266,6 +280,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.artworkStatus = "invalid image"
                     return
                 }
+                self.catalogConfirmed = true
+                self.artworkHistory.record(sample.fingerprint, forTrack: track.key, album: track.artworkAlbum)
                 self.artworkStatus = "catalog"
                 self.displayArtwork(image, sample: sample, for: track)
             }
@@ -274,7 +290,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func displayArtwork(_ image: NSImage, sample: (fingerprint: Data, color: NSColor), for track: MusicTrack) {
         artworkCache.countLimit = 12
-        artworkCache.setObject(image, forKey: track.key as NSString)
+        artworkCache.setObject(CachedCover(image: image, fromCatalog: catalogConfirmed), forKey: track.key as NSString)
         artworkFingerprint = sample.fingerprint
         view.artwork = image
         artworkTheme = sample.color
@@ -430,6 +446,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showQuickAdjust(from anchor: OverlayView, at point: NSPoint) {
         if floatingSettings == nil {
             let settings = FloatingLyricSettings()
+            settings.onFloatingVisibilityChange = { [weak self] enabled in
+                self?.windows.setFloatingEnabled(enabled)
+            }
+            settings.onIslandVisibilityChange = { [weak self] enabled in
+                self?.windows.setIslandEnabled(enabled)
+            }
             settings.onAppearanceChange = { [weak self] tint, opacity, font in
                 guard let self else { return }
                 self.defaults.set(tint.rawValue, forKey: "lyricColor")
@@ -452,7 +474,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         refreshFloatingAppearance()
         floatingSettings?.updateTiming(track == nil ? nil : offset)
-        floatingSettings?.present(from: anchor, at: point)
+        floatingSettings?.present(from: anchor, at: point,
+                                  floatingEnabled: windows.floatingEnabled, islandEnabled: windows.islandEnabled)
     }
 
     @objc func toggleFavorite() {

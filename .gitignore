@@ -2,3 +2,4 @@
 .build-local/
 build-output/
 .DS_Store
+outputs/

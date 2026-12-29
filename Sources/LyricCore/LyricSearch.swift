@@ -60,11 +60,12 @@ public enum LyricSearch {
         let name = removingEnglishAlias(from: artist)
         switch normalized(name) {
         case "jolin蔡依林", "jolintsai蔡依林", "jolintsai": return "蔡依林"
+        case "椅子乐团thechairs", "thechairs椅子乐团", "thechairs": return "椅子乐团"
         default: return name
         }
     }
 
-    private static func removingEnglishAlias(from text: String) -> String {
+    public static func removingEnglishAlias(from text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let suffix = trimmed.range(of: #"(?<=\p{Han})\s*[(（]([A-Za-z][A-Za-z\s'’.!,?&-]*)[)）]$"#, options: .regularExpression),
               !hasRecordingMarker(String(trimmed[suffix])) else { return trimmed }
@@ -72,7 +73,7 @@ public enum LyricSearch {
     }
 
     private static func hasRecordingMarker(_ text: String) -> Bool {
-        text.range(of: #"(?i)\b(live|remix|mix|version|acoustic|demo|edit|instrumental|karaoke|cover|unplugged|remaster(?:ed)?|mono|stereo|re-recorded|session|take|alternate|reprise|extended|radio|original|sped|slowed|short|ver)\b|现场|重混|伴奏|翻唱|演唱会|版本"#,
+        text.range(of: #"(?i)\b(live|deluxe|edition|anniversary|expanded|bonus|special|tour|concert|remix|mix|version|acoustic|demo|edit|instrumental|karaoke|cover|unplugged|remaster(?:ed)?|mono|stereo|re-recorded|session|take|alternate|reprise|extended|radio|original|sped|slowed|short|ver)\b|现场|重混|伴奏|翻唱|演唱会|版本"#,
                    options: .regularExpression) != nil
     }
 

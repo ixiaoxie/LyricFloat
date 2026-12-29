@@ -24,6 +24,11 @@ enum LyricProvider: String, CaseIterable {
     case lrclib = "LRCLIB"
     case qqMusic = "QQ 音乐"
     case kugou = "酷狗音乐"
+    case kuwo = "酷我音乐"
+    case amll = "AMLL"
+
+    static let primary: [Self] = [.netease, .lrclib, .qqMusic, .kugou]
+    static let supplementary: [Self] = [.kuwo, .amll]
 }
 
 enum LyricsError: LocalizedError {
@@ -79,15 +84,7 @@ actor LyricsService {
             return try await refineLineBreaks(exact, for: track, store: true)
         }
         var partial = exact
-        let discovery: (candidates: [LyricCandidate], incomplete: Bool)
-        do {
-            discovery = try await discoverCandidates(for: track, query: "")
-        } catch {
-            try Task.checkCancellation()
-            guard let partial else { throw error }
-            try? save(partial, for: track)
-            return partial
-        }
+        let discovery = try await discoverCandidates(for: track, query: "", providers: LyricProvider.primary)
         var shouldRetry = discovery.incomplete
         let safe = discovery.candidates.filter { $0.hasSyncedLyrics != false && matchScore($0, track: track) != nil }
         var shortlist = Array(safe.prefix(6))
@@ -109,6 +106,18 @@ actor LyricsService {
                 if case LyricsError.temporarilyUnavailable = error { shouldRetry = true }
             }
         }
+
+        let extra = try await discoverCandidates(for: track, query: "", providers: LyricProvider.supplementary)
+        let matches = extra.candidates.filter { matchScore($0, track: track) != nil }
+        let kuwo = matches.filter { $0.provider == LyricProvider.kuwo.rawValue }
+        let alternatives = Array(kuwo.prefix(2)) + communityCandidates(from: matches + safe)
+        let checked = try await probe(alternatives, stopAtFullMatchFor: track.duration)
+        shouldRetry = shouldRetry || extra.incomplete || checked.incomplete
+        if let full = checked.hits.first(where: { reachesSecondHalf($0.result, duration: track.duration) }) {
+            try? save(full.result, for: track)
+            return full.result
+        }
+        if partial == nil { partial = checked.hits.first?.result }
         if let partial {
             try? save(partial, for: track)
             return partial
@@ -124,7 +133,7 @@ actor LyricsService {
             return baseline
         }
         do {
-            let discovery = try await discoverCandidates(for: track, query: "")
+            let discovery = try await discoverCandidates(for: track, query: "", providers: LyricProvider.primary)
             let alternatives = discovery.candidates.filter {
                 $0.provider != LyricProvider.lrclib.rawValue && matchScore($0, track: track) != nil
             }
@@ -151,10 +160,62 @@ actor LyricsService {
     /// An empty query searches both the full metadata and the shorter catalog title.
     /// Custom queries deliberately retain divergent versions for explicit user selection.
     func searchCandidates(for track: MusicTrack, query: String) async throws -> [LyricCandidate] {
-        try await discoverCandidates(for: track, query: query).candidates
+        let discovery = try await discoverCandidates(for: track, query: query, providers: LyricProvider.allCases)
+        let songs = discovery.candidates.filter { $0.provider != LyricProvider.amll.rawValue }
+        // A catalog ID is not proof of AMLL coverage. Only show verified TTML files.
+        let checked = try await probe(communityCandidates(from: discovery.candidates))
+        let confirmed = checked.hits.map { hit -> LyricCandidate in
+            var entry = hit.candidate
+            entry.hasSyncedLyrics = true
+            return entry
+        }
+        if !discovery.successful && confirmed.isEmpty { throw LyricsError.temporarilyUnavailable }
+        return ranked(songs + confirmed, for: track)
     }
 
-    private func discoverCandidates(for track: MusicTrack, query: String) async throws -> (candidates: [LyricCandidate], incomplete: Bool) {
+    private typealias Hit = (candidate: LyricCandidate, result: LyricsResult)
+
+    /// Probe at most two IDs per catalog in parallel. A lower-ranked result never
+    /// wins just because it was faster. Cancel outstanding work once it cannot win.
+    private func probe(_ candidates: [LyricCandidate], stopAtFullMatchFor duration: Double? = nil)
+        async throws -> (hits: [Hit], incomplete: Bool) {
+        var incomplete = false
+        var hits: [Hit] = []
+        await withTaskGroup(of: (Int, Result<LyricsResult, Error>).self) { group in
+            for (index, candidate) in candidates.enumerated() {
+                group.addTask {
+                    do { return (index, .success(try await self.fetch(candidate))) }
+                    catch { return (index, .failure(error)) }
+                }
+            }
+            var pending = Set(candidates.indices)
+            var bestFullIndex: Int?
+            var found: [Int: LyricsResult] = [:]
+            for await (index, outcome) in group {
+                pending.remove(index)
+                switch outcome {
+                case .success(let result):
+                    found[index] = result
+                    if let duration, reachesSecondHalf(result, duration: duration) {
+                        bestFullIndex = min(bestFullIndex ?? index, index)
+                    }
+                case .failure(LyricsError.unavailable): break
+                case .failure: incomplete = true
+                }
+                if let bestFullIndex, !pending.contains(where: { $0 < bestFullIndex }) {
+                    group.cancelAll()
+                    break
+                }
+            }
+            for index in candidates.indices {
+                if let result = found[index] { hits.append((candidates[index], result)) }
+            }
+        }
+        try Task.checkCancellation()
+        return (hits, incomplete)
+    }
+
+    private func discoverCandidates(for track: MusicTrack, query: String, providers: [LyricProvider]) async throws -> (candidates: [LyricCandidate], incomplete: Bool, successful: Bool) {
         let custom = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
         let queries = custom.isEmpty ? LyricSearch.queries(title: track.title, artist: track.artist) : [custom]
         let kugouQueries = custom.isEmpty ? LyricSearch.queries(title: track.title, artist: track.artist, artistFirst: true) : [custom]
@@ -165,10 +226,11 @@ actor LyricsService {
         var unreachableSources = Set<LyricProvider>()
         for index in 0..<max(queries.count, kugouQueries.count) {
             try Task.checkCancellation()
-            let providers = LyricProvider.allCases.filter { !unreachableSources.contains($0) }
-            if providers.isEmpty { break }
+            let available = providers.filter { !unreachableSources.contains($0) }
+            if available.isEmpty { break }
             let outcomes = await withTaskGroup(of: (LyricProvider, Result<[LyricCandidate], Error>).self) { group in
-                for provider in providers {
+                for provider in available {
+                    if provider == .amll && index > 0 { continue }
                     let terms = provider == .kugou ? kugouQueries : queries
                     guard terms.indices.contains(index) else { continue }
                     group.addTask { await self.searchOutcome(provider: provider, query: terms[index], duration: duration) }
@@ -191,14 +253,17 @@ actor LyricsService {
                 }
             }
         }
-        if !successfulSource && !queries.isEmpty {
-            throw LyricsError.temporarilyUnavailable
+        return (ranked(Array(found.values), for: track), incomplete, successfulSource || queries.isEmpty)
+    }
+
+    private func ranked(_ entries: [LyricCandidate], for track: MusicTrack) -> [LyricCandidate] {
+        // Normalize each candidate once, not on every sorting comparison.
+        var scored = entries.map { (song: $0, score: ranking($0, track: track)) }
+        scored.sort { left, right in
+            if left.score == right.score { return left.song.id < right.song.id }
+            return left.score > right.score
         }
-        let candidates = found.values.sorted {
-            let left = ranking($0, track: track), right = ranking($1, track: track)
-            return left == right ? $0.id < $1.id : left > right
-        }.prefix(120).map { $0 }
-        return (candidates, incomplete)
+        return scored.prefix(120).map { $0.song }
     }
 
     func fetch(_ candidate: LyricCandidate) async throws -> LyricsResult {
@@ -217,7 +282,7 @@ actor LyricsService {
                 var lrc: LRC?
                 var code: Int?
             }
-            let data = try await json("https://music.163.com/api/song/lyric", query: [
+            let data = try await requestData("https://music.163.com/api/song/lyric", query: [
                 .init(name: "id", value: id), .init(name: "lv", value: "-1"),
                 .init(name: "kv", value: "-1"), .init(name: "tv", value: "-1")])
             let response = try JSONDecoder().decode(Response.self, from: data)
@@ -226,7 +291,7 @@ actor LyricsService {
             source = "网易云 · \(id)"
         case "lrclib":
             try validateNumericID(id)
-            let data = try await json("https://lrclib.net/api/get/\(id)", query: [])
+            let data = try await requestData("https://lrclib.net/api/get/\(id)", query: [])
             text = try JSONDecoder().decode(LRCEntry?.self, from: data)?.syncedLyrics
             source = "LRCLIB · \(id)"
         case "qq":
@@ -234,7 +299,7 @@ actor LyricsService {
                 throw LyricsError.unavailable("歌词候选标识无效，请重新搜索。")
             }
             struct Response: Decodable { var code: Int; var lyric: String? }
-            let data = try await json("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg", query: [
+            let data = try await requestData("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg", query: [
                 .init(name: "songmid", value: id), .init(name: "format", value: "json"),
                 .init(name: "nobase64", value: "1")
             ])
@@ -249,6 +314,24 @@ actor LyricsService {
             }
             text = try await fetchKugou(id: id, accessKey: key)
             source = "\(LyricProvider.kugou.rawValue) · \(id)"
+        case "kuwo", "amll-am", "amll-ncm":
+            try validateNumericID(id)
+            let document: LyricDocument?
+            if parts[0] == "kuwo" {
+                document = try await fetchKuwo(id: id)
+                source = "酷我音乐 · \(id)"
+            } else {
+                let platform = parts[0] == "amll-am" ? "am" : "ncm"
+                document = try await fetchAMLL(platform: platform, id: id)
+                source = "AMLL · \(platform) · \(id)"
+            }
+            try Task.checkCancellation()
+            guard let document, document.lines.contains(where: { !$0.text.isEmpty && $0.time > 0 }) else {
+                throw LyricsError.unavailable("这个版本没有可用的同步歌词，请选择其他候选版本。")
+            }
+            let result = LyricsResult(document: document, source: source)
+            remember(result, id: candidate.id)
+            return result
         default: throw LyricsError.unavailable("未知歌词来源，请重新搜索。")
         }
         try Task.checkCancellation()
@@ -272,6 +355,8 @@ actor LyricsService {
             case .lrclib: entries = try await searchLRCLIB(query)
             case .qqMusic: entries = try await searchQQMusic(query)
             case .kugou: entries = try await searchKugou(query, duration: duration)
+            case .kuwo: entries = try await searchKuwo(query)
+            case .amll: entries = try await searchAppleCatalog(query)
             }
             return (provider, .success(entries))
         } catch { return (provider, .failure(error)) }
@@ -302,13 +387,15 @@ actor LyricsService {
         if discoveredLyrics.count >= 180 { discoveredLyrics.removeAll(keepingCapacity: true) }
         discoveredLyrics[id] = result
     }
-    private func json(_ base: String, query: [URLQueryItem]) async throws -> Data {
+    func requestData(_ base: String, query: [URLQueryItem], timeout: TimeInterval = 7) async throws -> Data {
         try Task.checkCancellation()
         var url = URLComponents(string: base)!
         let host = url.host ?? ""
         if (blockedUntil[host] ?? .distantPast) > Date() { throw LyricsError.temporarilyUnavailable }
         if !query.isEmpty { url.queryItems = query }
-        var request = URLRequest(url: url.url!)
+        guard let target = url.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: target, timeoutInterval: timeout)
+        if host.hasSuffix(".kuwo.cn") { request.setValue("https://www.kuwo.cn/", forHTTPHeaderField: "Referer") }
         request.setValue("LyricFloat/0.5 (local macOS personal app)", forHTTPHeaderField: "User-Agent")
         if host == "music.163.com" { request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer") }
         if host == "u.y.qq.com" || host == "c.y.qq.com" {
@@ -331,7 +418,7 @@ actor LyricsService {
         struct Album: Decodable { var name: String? }
         struct Song: Decodable { var id: Int64; var name: String; var duration: Double?; var artists: [Artist]?; var album: Album? }
         struct Search: Decodable { struct Result: Decodable { var songs: [Song]? }; var result: Result?; var code: Int? }
-        let data = try await json("https://music.163.com/api/search/get/web", query: [
+        let data = try await requestData("https://music.163.com/api/search/get/web", query: [
             .init(name: "s", value: query), .init(name: "type", value: "1"), .init(name: "limit", value: "30")])
         let response = try JSONDecoder().decode(Search.self, from: data)
         if let code = response.code, code != 200 { throw LyricsError.unavailable("网易云搜索暂不可用。") }
@@ -370,7 +457,7 @@ actor LyricsService {
             "param": ["num_per_page": 30, "page_num": 1, "query": query, "search_type": 0]
         ]]
         let request = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-        let data = try await json("https://u.y.qq.com/cgi-bin/musicu.fcg", query: [
+        let data = try await requestData("https://u.y.qq.com/cgi-bin/musicu.fcg", query: [
             .init(name: "data", value: String(decoding: request, as: UTF8.self))
         ])
         let response = try JSONDecoder().decode(Response.self, from: data)
@@ -396,7 +483,7 @@ actor LyricsService {
             let candidates: [Entry]?
         }
         let milliseconds = (0...86_400).contains(duration) ? Int((duration * 1000).rounded()) : 0
-        let data = try await json("https://lyrics.kugou.com/search", query: [
+        let data = try await requestData("https://lyrics.kugou.com/search", query: [
             .init(name: "ver", value: "1"), .init(name: "client", value: "pc"), .init(name: "man", value: "yes"),
             .init(name: "keyword", value: query), .init(name: "duration", value: String(milliseconds)), .init(name: "hash", value: "")
         ])
@@ -417,7 +504,7 @@ actor LyricsService {
             let status: Int
             let content: String?
         }
-        let data = try await json("https://lyrics.kugou.com/download", query: [
+        let data = try await requestData("https://lyrics.kugou.com/download", query: [
             .init(name: "ver", value: "1"), .init(name: "client", value: "pc"), .init(name: "id", value: id),
             .init(name: "accesskey", value: accessKey), .init(name: "fmt", value: "lrc"), .init(name: "charset", value: "utf8")
         ])
@@ -449,12 +536,12 @@ actor LyricsService {
     }
     private func searchLRCLIB(_ query: String) async throws -> [LyricCandidate] {
         // Public documented endpoints: https://lrclib.net/docs — no account or publishing token needed.
-        let data = try await json("https://lrclib.net/api/search", query: [.init(name: "q", value: query)])
+        let data = try await requestData("https://lrclib.net/api/search", query: [.init(name: "q", value: query)])
         return try JSONDecoder().decode([LRCEntry].self, from: data).prefix(30).map(candidate)
     }
     private func exactLRCLIB(_ track: MusicTrack) async throws -> LyricsResult? {
         guard track.duration.isFinite, (1...3600).contains(track.duration) else { return nil }
-        let data = try await json("https://lrclib.net/api/get", query: [
+        let data = try await requestData("https://lrclib.net/api/get", query: [
             .init(name: "track_name", value: track.title), .init(name: "artist_name", value: track.artist),
             .init(name: "album_name", value: track.album), .init(name: "duration", value: String(Int(track.duration.rounded())))])
         guard let entry = try JSONDecoder().decode(LRCEntry?.self, from: data), entry.instrumental != true,

@@ -2,9 +2,13 @@ import AppKit
 
 final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
     var onAppearanceChange: ((LyricTint, Double, Int) -> Void)?
+    var onFloatingVisibilityChange: ((Bool) -> Void)?
+    var onIslandVisibilityChange: ((Bool) -> Void)?
     var onTimingChange: ((Int) -> Void)?
     private weak var anchor: OverlayView?
     private let popover = NSPopover()
+    private let visibility = NSButton(checkboxWithTitle: "显示悬浮歌词", target: nil, action: nil)
+    private let islandVisibility = NSButton(checkboxWithTitle: "显示刘海歌词", target: nil, action: nil)
     private let colors = NSPopUpButton()
     private let opacity = NSSlider()
     private let opacityValue = NSTextField(labelWithString: "")
@@ -17,7 +21,7 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
     override init() {
         super.init()
         let content = NSViewController()
-        content.view = NSView(frame: NSRect(x: 0, y: 0, width: 324, height: 164))
+        content.view = NSView(frame: NSRect(x: 0, y: 0, width: 324, height: 196))
         popover.contentViewController = content
         popover.contentSize = content.view.frame.size
         popover.behavior = .transient
@@ -38,6 +42,13 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
         }
         func addLabel(_ label: NSTextField, centerY: CGFloat) {
             add(label, x: padding, centerY: centerY, width: labelWidth, height: label.fittingSize.height)
+        }
+
+        let columnWidth = (content.view.bounds.width - 2 * padding) / 2
+        for (index, button) in [visibility, islandVisibility].enumerated() {
+            button.target = self
+            button.action = #selector(changeVisibility(_:))
+            add(button, x: padding + CGFloat(index) * columnWidth, centerY: 168, width: columnWidth, height: 24)
         }
 
         addLabel(NSTextField(labelWithString: "悬浮歌词字号"), centerY: fontRowY)
@@ -92,12 +103,14 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
         }
     }
 
-    func present(from view: OverlayView, at point: NSPoint) {
+    func present(from view: OverlayView, at point: NSPoint, floatingEnabled: Bool, islandEnabled: Bool) {
         if popover.isShown {
             popover.performClose(nil)
             view.closeQuickAdjust()
             return
         }
+        visibility.state = floatingEnabled ? .on : .off
+        islandVisibility.state = islandEnabled ? .on : .off
         anchor = view
         let target = NSRect(origin: point, size: NSSize(width: 1, height: 1))
         popover.show(relativeTo: target, of: view, preferredEdge: .minY)
@@ -127,6 +140,17 @@ final class FloatingLyricSettings: NSObject, NSPopoverDelegate {
     private func updateLabels() {
         fontValue.stringValue = "\(fontSize.integerValue) pt"
         opacityValue.stringValue = "\(Int((opacity.doubleValue * 100).rounded()))%"
+    }
+
+    @objc private func changeVisibility(_ sender: NSButton) {
+        let enabled = sender.state == .on
+        if sender === islandVisibility {
+            if !enabled && anchor?.mode != .floating { close() }
+            onIslandVisibilityChange?(enabled)
+        } else {
+            if !enabled && anchor?.mode == .floating { close() }
+            onFloatingVisibilityChange?(enabled)
+        }
     }
 
     @objc private func changeAppearance() {

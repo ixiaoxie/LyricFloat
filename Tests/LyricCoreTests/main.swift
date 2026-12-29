@@ -166,6 +166,23 @@ XCTAssertEqual(LyricSearch.queries(title:"Yellow", artist:"Coldplay"), ["Yellow 
 XCTAssertEqual(LyricSearch.queries(title:"", artist:""), [])
 XCTAssertNotNil(LyricSearch.score(title:"小幸运 (电影《我的少女时代》主题曲)",artist:"田馥甄",duration:265,candidateTitle:"小幸运",candidateArtist:"田馥甄",candidateDuration:264))
 XCTAssertNotNil(LyricSearch.score(title:"紅豆",artist:"王菲",duration:255,candidateTitle:"红豆",candidateArtist:"王菲",candidateDuration:256))
+let timedTTML = TTMLLyrics.parse(Data("""
+<tt><body><div><p begin="1:01.02">第二行</p><p><span begin="500ms">第</span><span begin="1s">一行</span></p>
+<p begin="00:99.99">无效时间</p><p>缺少时间</p></div></body></tt>
+""".utf8))
+XCTAssertEqual(timedTTML?.lines.map(\.time), [0.5, 61.02])
+XCTAssertEqual(timedTTML?.lines.map(\.text), ["第一行", "第二行"])
+XCTAssertNil(TTMLLyrics.parse(Data("<tt><body><p>无时间轴</p></body></tt>".utf8)))
+XCTAssertNil(TTMLLyrics.parse(Data("<tt><body><p begin='1s'>截断</p>".utf8)))
+XCTAssertNil(TTMLLyrics.parse(Data("<!DOCTYPE tt><tt><body><p begin='1s'>忽略</p></body></tt>".utf8)))
+for credit in ["椅子樂團 The Chairs", "The Chairs", "The Chairs 椅子乐团", "椅子樂團TheChairs"] {
+    XCTAssertNotNil(LyricSearch.score(title:"进入下一层新的梦之前",artist:"椅子乐团",duration:165,
+                                      candidateTitle:"進入下一層新的夢之前",candidateArtist:credit,candidateDuration:165.6))
+}
+for credit in ["椅子乐团 Cover", "The Chairs Tribute", "其他乐团"] {
+    XCTAssertNil(LyricSearch.score(title:"进入下一层新的梦之前",artist:"椅子乐团",duration:165,
+                                   candidateTitle:"進入下一層新的夢之前",candidateArtist:credit,candidateDuration:165.6))
+}
 XCTAssertEqual(LyricSearch.queries(title:"说爱你", artist:"JOLIN 蔡依林"),
                ["说爱你 JOLIN 蔡依林", "说爱你 蔡依林", "说爱你"])
 XCTAssertNotNil(LyricSearch.score(title:"说爱你",artist:"JOLIN 蔡依林",duration:226,
@@ -264,6 +281,13 @@ XCTAssertTrue(!artworkHistory.accept(oldCover, forTrack: "C", album: "其他专�
 XCTAssertTrue(!artworkHistory.accept(newCover, forTrack: "A", album: "跨时代"))
 XCTAssertTrue(artworkHistory.accept(oldCover, forTrack: "A", album: "跨时代"))
 XCTAssertTrue(artworkHistory.accept(oldCover, forTrack: "A2", album: "跨时代"))
+
+var catalogHistory = AlbumArtworkHistory()
+catalogHistory.record(Data(repeating: 100, count: 4096), forTrack: "first", album: "A")
+let recompressed = Data(repeating: 103, count: 4096)
+XCTAssertTrue(!catalogHistory.accept(recompressed, forTrack: "second", album: "B"))
+XCTAssertTrue(catalogHistory.accept(recompressed, forTrack: "third", album: "A"))
+XCTAssertTrue(catalogHistory.accept(Data(repeating: 140, count: 4096), forTrack: "second", album: "B"))
 
 var artworkCorrection = AlbumArtworkHistory()
 XCTAssertTrue(artworkCorrection.accept(oldCover, forTrack: "B", album: "思念病"))

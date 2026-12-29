@@ -15,8 +15,8 @@ public struct LyricDocument: Codable {
         if let m = offsetPattern.firstMatch(in: text, range: NSRange(location: 0, length: whole.length)) {
             offset = (Double(whole.substring(with: m.range(at: 1))) ?? 0) / 1000
         }
-        var entries: [(Double, String, Int)] = []
-        for (order, raw) in text.components(separatedBy: .newlines).enumerated() {
+        var entries: [(Double, String)] = []
+        for raw in text.components(separatedBy: .newlines) {
             let ns = raw as NSString
             let matches = stamp.matches(in: raw, range: NSRange(location: 0, length: ns.length))
             guard let last = matches.last, matches.first?.range.location == 0 else { continue }
@@ -26,10 +26,15 @@ public struct LyricDocument: Codable {
                 let minute = Double(ns.substring(with: m.range(at: 1))) ?? 0
                 let second = Double(ns.substring(with: m.range(at: 2))) ?? 0
                 let fraction = m.range(at: 3).location == NSNotFound ? 0 : Double("0." + ns.substring(with: m.range(at: 3))) ?? 0
-                entries.append((max(0, minute * 60 + second + fraction - offset), cleaned, order))
+                entries.append((max(0, minute * 60 + second + fraction - offset), cleaned))
             }
         }
-        entries.sort { $0.0 == $1.0 ? $0.2 < $1.2 : $0.0 < $1.0 }
+        return timedLines(entries)
+    }
+
+    /// Stable sorting keeps translations in their original order at the same timestamp.
+    public static func timedLines(_ entries: [(Double, String)]) -> LyricDocument {
+        let entries = entries.filter { $0.0.isFinite && $0.0 >= 0 }.sorted { $0.0 < $1.0 }
         var lines: [LyricLine] = []
         for entry in entries {
             if let last = lines.last, abs(last.time - entry.0) < 0.001 {

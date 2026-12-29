@@ -3,6 +3,34 @@ import Testing
 @testable import LyricFloat
 
 struct CatalogArtworkTests {
+    @Test func bilingualAlbumRequiresSameRecording() {
+        var track = MusicTrack(id: "1", title: "Oh Yeah!!!", artist: "卢广仲", album: "七天 (Seven Days)", duration: 219.653)
+        let song = CatalogArtwork.Song(trackName: "OH YEAH!!!", artistName: "盧廣仲", collectionName: "七天",
+                                       trackTimeMillis: 219653, artworkUrl100: "https://is1-ssl.mzstatic.com/100x100bb.jpg")
+        #expect(song.imageURL(for: track) != nil)
+        track.duration = 222
+        #expect(song.imageURL(for: track) == nil)
+        track.duration = 219.653
+        for album in ["七天 (Live)", "七天 (Remastered)", "七天 (Deluxe Edition)", "七天 (Concert)", "其他 (Seven Days)"] {
+            track.album = album
+            #expect(song.imageURL(for: track) == nil)
+        }
+        track.album = "七天（Seven Days）"
+        #expect(song.imageURL(for: track) != nil)
+    }
+
+    @Test func matchesSingleOnlyWhenRecordingAgrees() {
+        var track = MusicTrack(id: "1", title: "大人中", artist: "卢广仲", album: "大人中", duration: 280)
+        let song = CatalogArtwork.Song(trackName: "大人中", artistName: "盧廣仲", collectionName: "大人中 - Single",
+                                       trackTimeMillis: 280167, artworkUrl100: "https://is1-ssl.mzstatic.com/100x100bb.jpg")
+        #expect(song.imageURL(for: track) != nil)
+        track.duration = 299
+        #expect(song.imageURL(for: track) == nil)
+        track.duration = 280
+        track.album = "有理想"
+        #expect(song.imageURL(for: track) == nil)
+    }
+
     @Test func matchesArtistVariantWithoutAcceptingAnotherRecording() {
         var track = MusicTrack(id: "1", title: "小宇", artist: "张震岳", album: "OK", duration: 228.002)
         let song = CatalogArtwork.Song(trackName: "小宇", artistName: "張震嶽", collectionName: "OK",

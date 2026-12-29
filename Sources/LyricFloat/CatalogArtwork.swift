@@ -1,3 +1,4 @@
+import LyricCore
 import Foundation
 
 enum CatalogArtwork {
@@ -24,11 +25,28 @@ enum CatalogArtwork {
             name == expected || normalizedName(name) == normalizedName(expected)
         }
 
+        private func matchesAlbum(_ album: String, track: MusicTrack) -> Bool {
+            if matches(album, track.album) { return true }
+            // Relax album spelling only for closely timed recordings.
+            guard let trackTimeMillis, track.duration > 0,
+                  abs(trackTimeMillis / 1000 - track.duration) <= 1 else { return false }
+            let actual = normalizedName(album)
+            let expected = normalizedName(track.album)
+            if LyricSearch.removingEnglishAlias(from: actual) == expected ||
+                LyricSearch.removingEnglishAlias(from: expected) == actual {
+                return true
+            }
+            func base(_ value: String) -> String {
+                normalizedName(value).replacingOccurrences(of: #" - single$"#, with: "", options: .regularExpression)
+            }
+            return base(album) == base(track.album) && base(album) == normalizedName(track.title)
+        }
+
         func imageURL(for track: MusicTrack) -> URL? {
             guard let trackName, let artistName, let collectionName, let artworkUrl100,
                   matches(trackName, track.title),
                   matches(artistName, track.artist),
-                  matches(collectionName, track.album),
+                  matchesAlbum(collectionName, track: track),
                   let url = URL(string: artworkUrl100), url.scheme == "https",
                   url.host?.hasSuffix(".mzstatic.com") == true else { return nil }
             if let trackTimeMillis, track.duration > 0, abs(trackTimeMillis / 1000 - track.duration) > 4 {
