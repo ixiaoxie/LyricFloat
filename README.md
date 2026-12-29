@@ -2,7 +2,7 @@
 
 在 Mac 桌面显示同步歌词，也可以把歌词放在屏幕顶部的刘海区域。支持逐句进度、歌词校时、播放控制和本地 LRC 导入。
 
-[下载安装包](https://github.com/ixiaoxie/LyricFloat/releases/latest) · [版本记录](CHANGELOG.md) · [验证记录](docs/verification.md)
+[下载 0.6.20 · Apple Silicon](https://github.com/ixiaoxie/LyricFloat/raw/5e410c3f0e909ca0d242fe40e92a28061b1882d2/LyricFloat-0.6.20-macOS-arm64.zip) · [历史发布](https://github.com/ixiaoxie/LyricFloat/releases) · [版本记录](CHANGELOG.md) · [验证记录](docs/verification.md)
 
 **0.6.20** 新增酷我音乐与 AMLL 社区歌词库，支持六个来源自动补词和手动选择，改进中英文歌手名匹配。
 
